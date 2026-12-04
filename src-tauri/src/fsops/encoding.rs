@@ -343,12 +343,14 @@ fn decode_utf16(body: &[u8], little_endian: bool, path: &Path) -> AppResult<Stri
         });
     }
     let units: Vec<u16> = body
-        .chunks_exact(2)
-        .map(|c| {
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| {
             if little_endian {
-                u16::from_le_bytes([c[0], c[1]])
+                u16::from_le_bytes(pair)
             } else {
-                u16::from_be_bytes([c[0], c[1]])
+                u16::from_be_bytes(pair)
             }
         })
         .collect();
