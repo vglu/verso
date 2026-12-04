@@ -106,6 +106,45 @@ const VARIABLES: Record<string, string> = {
   errorTextColor: '--danger'
 };
 
+/** Hues that tell branches, sections and slices apart. */
+const HUES = ['--accent', '--success', '--warning', '--danger'];
+/** How strongly each round of the hues is laid on: soft enough for text. */
+const STRENGTHS = [0.18, 0.28, 0.38];
+
+/**
+ * Mindmaps, timelines and pies colour by section. Left to itself Mermaid
+ * derives those from the primary colour, which on a dark page comes out black.
+ */
+function sectionVariables(
+  read: (token: string) => Rgba | null,
+  surface: Rgba,
+  text: string
+): Record<string, string> {
+  const out: Record<string, string> = {
+    pieOpacity: '1',
+    pieStrokeColor: flatten(surface, WHITE),
+    pieTitleTextColor: text,
+    pieSectionTextColor: text,
+    pieLegendTextColor: text
+  };
+  const hues = HUES.map(read);
+  for (let i = 0; i < HUES.length * STRENGTHS.length; i++) {
+    const hue = hues[i % HUES.length];
+    if (!hue) continue;
+    const alpha = STRENGTHS[Math.floor(i / HUES.length)]!;
+    const fill = flatten({ ...hue, a: alpha }, surface);
+    const line = flatten(hue, surface);
+    out[`cScale${i}`] = fill;
+    out[`cScalePeer${i}`] = line;
+    out[`cScaleInv${i}`] = line;
+    out[`cScaleLabel${i}`] = text;
+    out[`pie${i + 1}`] = fill;
+  }
+  const border = read('--accent');
+  if (border) out.pieOuterStrokeColor = flatten(border, surface);
+  return out;
+}
+
 export function themeVariables(): Record<string, string | boolean> {
   const style = getComputedStyle(document.documentElement);
   const read = (token: string): Rgba | null => {
@@ -123,7 +162,8 @@ export function themeVariables(): Record<string, string | boolean> {
     const color = read(token);
     if (color) out[name] = flatten(color, surface);
   }
-  return out;
+  const text = typeof out.textColor === 'string' ? out.textColor : '#000000';
+  return Object.assign(out, sectionVariables(read, surface, text));
 }
 
 /**
@@ -134,7 +174,10 @@ export function themeVariables(): Record<string, string | boolean> {
 export const mermaidShape = {
   look: 'classic',
   layout: 'dagre',
-  flowchart: { minNodeWidth: 0, wrappingWidth: 200 }
+  flowchart: { minNodeWidth: 0, wrappingWidth: 200 },
+  // Otherwise as wide as the window, then shrunk into the column unreadably.
+  // Full dates run into each other at that width; a chart can ask for its own.
+  gantt: { useWidth: 640, axisFormat: '%d %b' }
 } as const;
 
 /** What both the editor and the export set the shared renderer up with. */

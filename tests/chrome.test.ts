@@ -126,6 +126,45 @@ describe('diagram colours', () => {
   });
 });
 
+describe('diagrams that colour by section', () => {
+  const themes = {
+    light: ['#f6f6f4', '#1f2328', '#4a72d4', '#2f9e63', '#b7791f', '#c0392b'],
+    dark: ['#24282e', '#d6dae0', '#6f96e8', '#4bbd80', '#d9a441', '#e0685c']
+  };
+  const names = ['--bg-code', '--fg', '--accent', '--success', '--warning', '--danger'];
+
+  const luminance = (hex: string): number => {
+    const { r, g, b } = parseColor(hex)!;
+    const [x, y, z] = [r, g, b].map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * x! + 0.7152 * y! + 0.0722 * z!;
+  };
+  const contrast = (a: string, b: string): number => {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high! + 0.05) / (low! + 0.05);
+  };
+
+  it.each(Object.entries(themes))('keeps every label readable when %s', (_, values) => {
+    names.forEach((name, i) => document.documentElement.style.setProperty(name, values[i]!));
+    const variables = themeVariables() as Record<string, string>;
+    for (let i = 0; i < 12; i++) {
+      for (const fill of [variables[`cScale${i}`]!, variables[`pie${i + 1}`]!]) {
+        expect(contrast(fill, variables.textColor!)).toBeGreaterThanOrEqual(4.5);
+        expect(fill).not.toBe(variables.background);
+      }
+      expect(variables[`cScaleLabel${i}`]).toBe(variables.textColor);
+    }
+    // Neighbouring slices and branches can be told apart.
+    expect(new Set([0, 1, 2, 3].map((i) => variables[`cScale${i}`])).size).toBe(4);
+  });
+
+  it('draws a gantt chart for the width of the page, not of the window', () => {
+    expect(mermaidConfig().gantt.useWidth).toBeLessThanOrEqual(700);
+  });
+});
+
 describe('a theme switch over a diagram', () => {
   const svg = (label: string) => `<svg xmlns="http://www.w3.org/2000/svg" id="${label}"></svg>`;
   const view = { requestMeasure: () => {}, state: {} } as unknown as EditorView;

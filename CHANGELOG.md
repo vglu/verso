@@ -4,6 +4,15 @@ All notable changes to Verso are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Mindmaps, timelines and pie charts take the theme's colours.** On a dark
+  page their blocks and branches were black.
+- **Gantt charts are readable:** drawn for the width of the page, with short
+  dates (`01 Jan`) on the axis.
+
 ## [0.10.0] — 2026-12-04
 
 ### Changed
