@@ -4,6 +4,14 @@ All notable changes to Verso are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] — 2026-12-04
+
+### Security
+
+- DOMPurify (3.5.1), which cleans the markup of diagrams, and Mermaid (11.17.2)
+  were updated, as was the Rust `cookie` library.
+- The build tools were updated for their security advisories.
+
 ## [0.9.0] — 2026-12-04
 
 ### Added
