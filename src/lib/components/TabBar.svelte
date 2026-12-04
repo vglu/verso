@@ -212,9 +212,9 @@
           onkeydown={(e) => onTabKeydown(e, index)}
         >
           <!-- No spaces between these: the two halves are one word. -->
-          <span class="name"
-            ><span class="head">{label.head}</span><span class="tail">{label.tail}</span></span
-          >
+          <span class="name">
+            <span class="head">{label.head}</span><span class="tail">{label.tail}</span>
+          </span>
           {#if hint}<span class="hint">{hint}</span>{/if}
 
           <!-- The unsaved dot and the close button share one cell: they

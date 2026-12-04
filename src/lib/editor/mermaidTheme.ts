@@ -126,12 +126,24 @@ export function themeVariables(): Record<string, string | boolean> {
   return out;
 }
 
+/**
+ * How diagrams are drawn, whatever their colours. Mermaid 12 changed these
+ * defaults: shadows that glow on dark, another layout engine, and wider nodes
+ * that shrink a diagram to fit the page.
+ */
+export const mermaidShape = {
+  look: 'classic',
+  layout: 'dagre',
+  flowchart: { minNodeWidth: 0, wrappingWidth: 200 }
+} as const;
+
 /** What both the editor and the export set the shared renderer up with. */
 export function mermaidConfig(variables = themeVariables()) {
   return {
     startOnLoad: false,
     securityLevel: 'strict',
     theme: 'base',
+    ...mermaidShape,
     themeVariables: variables,
     fontFamily: 'var(--font-text)'
   } as const;

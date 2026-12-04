@@ -336,7 +336,7 @@ fn encode_legacy(text: &str, encoding: Encoding, path: &Path) -> AppResult<Vec<u
 }
 
 fn decode_utf16(body: &[u8], little_endian: bool, path: &Path) -> AppResult<String> {
-    if body.len() % 2 != 0 {
+    if !body.len().is_multiple_of(2) {
         return Err(AppError::UnsupportedEncoding {
             path: path.to_string_lossy().to_string(),
             detected: "utf-16 (odd length)".into(),

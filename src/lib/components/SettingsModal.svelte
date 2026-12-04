@@ -341,17 +341,17 @@
                 <span class="plugin-text">
                   <span class="plugin-name">
                     {plugins.title(plugin)}
-                    {#if plugin.manifest.version && !plugin.bundled}<span class="plugin-version"
-                        >{plugin.manifest.version}</span
-                      >{/if}
+                    {#if plugin.manifest.version && !plugin.bundled}<span class="plugin-version">
+                        {plugin.manifest.version}
+                      </span>{/if}
                   </span>
                   {#if plugins.summary(plugin)}
                     <span class="plugin-desc">{plugins.summary(plugin)}</span>
                   {/if}
                   {#if plugins.failures[plugin.manifest.id]}
-                    <span class="plugin-error" role="status"
-                      >{failureText(plugins.failures[plugin.manifest.id]!)}</span
-                    >
+                    <span class="plugin-error" role="status">
+                      {failureText(plugins.failures[plugin.manifest.id]!)}
+                    </span>
                   {/if}
                 </span>
               </label>

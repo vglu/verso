@@ -12,7 +12,7 @@ npm run tauri dev      # the application, with hot reload
 npm run check:all      # everything CI will run
 ```
 
-You need Node 22+ and a stable Rust toolchain. On Linux, also
+You need Node 22+ and a stable Rust toolchain (1.91 or newer). On Linux, also
 `libwebkit2gtk-4.1-dev` and the usual GTK build dependencies — the exact list is
 in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 

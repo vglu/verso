@@ -4,6 +4,16 @@ All notable changes to Verso are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — 2026-12-04
+
+### Changed
+
+- Mermaid 12 draws the diagrams. Flowcharts keep their previous layout and flat
+  look; some other diagrams, state diagrams among them, are spaced differently.
+- Tauri 2.13, KaTeX 0.19 and the other libraries and build tools were brought
+  up to date. TypeScript stays at 6, which the lint tools still require.
+- Building from source needs Rust 1.91 or newer.
+
 ## [0.9.1] — 2026-12-04
 
 ### Security

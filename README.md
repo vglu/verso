@@ -104,8 +104,8 @@ Download the installer for your system from the
 
 | System | File |
 | --- | --- |
-| Windows | `Verso_0.9.1_x64-setup.exe` (3.7 MB) or the `.msi` |
-| macOS | `Verso_0.9.1_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
+| Windows | `Verso_0.10.0_x64-setup.exe` (3.7 MB) or the `.msi` |
+| macOS | `Verso_0.10.0_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
 | Linux | `.deb`, `.rpm`, or the `.AppImage` if your distribution is neither |
 
 Every file is listed in `SHA256SUMS.txt` beside them; check it if you like:
@@ -118,7 +118,7 @@ npm ci
 npm run tauri build
 ```
 
-Requires Node 22+ and a stable Rust toolchain. On Linux you also need
+Requires Node 22+ and a stable Rust toolchain (1.91 or newer). On Linux you also need
 `libwebkit2gtk-4.1-dev` and the usual GTK build dependencies (see
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 

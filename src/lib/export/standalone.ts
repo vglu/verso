@@ -8,7 +8,7 @@ import {
   renderDocumentHtml
 } from './renderHtml';
 import { resetMermaid } from '../editor/livePreview/richWidgets';
-import { mermaidConfig } from '../editor/mermaidTheme';
+import { mermaidConfig, mermaidShape } from '../editor/mermaidTheme';
 import { readImageDataUri } from '../ipc/commands';
 import { isRemoteUrl } from '../editor/pathUtil';
 import { referencedFile } from '../editor/references';
@@ -115,7 +115,7 @@ export async function renderDiagrams(
   mermaid.default.initialize(
     palette === 'theme'
       ? mermaidConfig()
-      : { startOnLoad: false, securityLevel: 'strict', theme: 'neutral' }
+      : { startOnLoad: false, securityLevel: 'strict', theme: 'neutral', ...mermaidShape }
   );
 
   const out: string[] = [];
