@@ -50,7 +50,7 @@ edit in place, and never damages your file.
   pictures, diagrams and formulas — and the print dialog, which is where
   "Save as PDF" lives.
 - **Light and dark themes** built from CSS tokens — [write your own](docs/themes.md)
-  and Verso repaints as you save the file. Five ship in `docs/themes/`,
+  and Verso repaints as you save the file. Five come with it,
   including a Minecraft palette, a soft rose one, the little blue box and a
   herb garden; every colour in them is measured against WCAG rather than
   eyeballed.
@@ -62,8 +62,10 @@ edit in place, and never damages your file.
   right half while you write Markdown in the left one — and it is rendered by
   the same code as the export, so what stands beside you is what the reader
   will get.
-- **Plugins** that add formatters, [in about thirty lines](docs/plugins.md).
-  They run in a worker with no DOM, no file system and no network, and none of
+- **Plugins** that add formatters: Fix Markdown, Align Tables and Table of
+  Contents come with it, and your own take
+  [about thirty lines](docs/plugins.md).
+  Yours run in a worker with no DOM, no file system and no network, and none of
   their code runs until you switch them on.
 - **Opens what other editors will not.** UTF-8, UTF-16, and the eight-bit
   encodings everything written before UTF-8 is in: windows-1251, DOS 866,
@@ -102,8 +104,8 @@ Download the installer for your system from the
 
 | System | File |
 | --- | --- |
-| Windows | `Verso_0.8.0_x64-setup.exe` (3.7 MB) or the `.msi` |
-| macOS | `Verso_0.8.0_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
+| Windows | `Verso_0.9.0_x64-setup.exe` (3.7 MB) or the `.msi` |
+| macOS | `Verso_0.9.0_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
 | Linux | `.deb`, `.rpm`, or the `.AppImage` if your distribution is neither |
 
 Every file is listed in `SHA256SUMS.txt` beside them; check it if you like:

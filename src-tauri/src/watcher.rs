@@ -1,10 +1,11 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{blocking, AppError, AppResult};
 use crate::state::AppState;
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{new_debouncer, DebounceEventResult, Debouncer, RecommendedCache};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -81,7 +82,7 @@ impl WatchManager {
             return Ok(());
         };
 
-        let next: HashSet<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
+        let next: HashSet<PathBuf> = paths.into_iter().collect();
 
         // The debouncer keeps its own record of the roots it watches now, so
         // watch/unwatch is the whole story — no separate cache to keep in step.
@@ -120,14 +121,30 @@ fn classify(kind: &notify::EventKind) -> &'static str {
 
 #[tauri::command]
 pub async fn watch_paths(app: AppHandle, paths: Vec<String>) -> AppResult<()> {
-    let state: State<AppState> = app.state();
-    let list: Vec<PathBuf> = with_parents(&paths).iter().map(PathBuf::from).collect();
+    // Numbered in the order asked: the work runs on separate threads, and an
+    // older list must not be applied over a newer one.
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let turn = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
 
-    let mut guard = state
-        .watcher
-        .lock()
-        .map_err(|e| AppError::io(format!("watcher lock: {e}")))?;
-    guard.set_paths(&app, list)
+    blocking(move || {
+        // Asking the disk happens before the lock: it is the part that can hang.
+        let list: Vec<PathBuf> = with_parents(&paths)
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .collect();
+
+        let state: State<AppState> = app.state();
+        let mut guard = state
+            .watcher
+            .lock()
+            .map_err(|e| AppError::io(format!("watcher lock: {e}")))?;
+        if turn != ASKED.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        guard.set_paths(&app, list)
+    })
+    .await
 }
 
 /// Watch the directory a document lives in, in addition to the file itself:

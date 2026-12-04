@@ -1,4 +1,5 @@
 import { readTheme } from '../ipc/commands';
+import { builtInThemeCss, isBuiltInTheme } from './themes';
 
 /**
  * A theme the user wrote: one CSS file, applied over the built-in one.
@@ -37,7 +38,7 @@ export function applyUserThemeCss(css: string): void {
 }
 
 /**
- * Read a theme file and apply it.
+ * Read a theme — a shipped one by name, any other from its file — and apply it.
  *
  * Returns the failure rather than throwing: a theme that has been moved or
  * deleted should leave the application in its built-in colours with something
@@ -45,7 +46,9 @@ export function applyUserThemeCss(css: string): void {
  */
 export async function loadUserTheme(path: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    applyUserThemeCss(await readTheme(path));
+    const css = isBuiltInTheme(path) ? await builtInThemeCss(path) : await readTheme(path);
+    if (css === null) throw new Error(`no such theme: ${path}`);
+    applyUserThemeCss(css);
     return { ok: true };
   } catch (error) {
     clearUserTheme();

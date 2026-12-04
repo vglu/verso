@@ -1,4 +1,6 @@
 import { pluginsLoad } from '../ipc/commands';
+import { t } from '../stores/i18n';
+import { BUNDLED } from './bundled';
 import { pluginHost, type BrokenPlugin, type LoadedPlugin, type PluginFailure } from './host';
 import type { FormatContext, FormatResult } from '../format/types';
 
@@ -29,12 +31,12 @@ class PluginRegistry {
     this.enabled = [...enabledIds];
     try {
       const scan = await pluginsLoad();
-      this.installed = scan.plugins;
+      this.installed = withBundled(scan.plugins);
       this.broken = scan.broken;
       this.loadError = null;
     } catch (error) {
       console.warn('plugins could not be read', error);
-      this.installed = [];
+      this.installed = withBundled([]);
       this.broken = [];
       this.loadError =
         error && typeof error === 'object' && 'message' in error
@@ -55,9 +57,27 @@ class PluginRegistry {
     return [...this.enabled];
   }
 
+  /** What to call it: the shipped ones are named in the reader's language. */
+  title(plugin: LoadedPlugin): string {
+    return plugin.bundled ? t(`plugin.bundled.${plugin.manifest.id}.name`) : plugin.manifest.name;
+  }
+
+  summary(plugin: LoadedPlugin): string {
+    return plugin.bundled
+      ? t(`plugin.bundled.${plugin.manifest.id}.desc`)
+      : plugin.manifest.description;
+  }
+
+  /** The plugins that are on, as the menu offers them. */
+  runnable(): { id: string; name: string }[] {
+    return this.installed
+      .filter((p) => this.enabled.includes(p.manifest.id))
+      .map((p) => ({ id: p.manifest.id, name: this.title(p) }));
+  }
+
   private startEnabled(): void {
     for (const plugin of this.installed) {
-      if (!this.enabled.includes(plugin.manifest.id)) continue;
+      if (plugin.run || !this.enabled.includes(plugin.manifest.id)) continue;
       pluginHost.load(plugin);
     }
   }
@@ -78,10 +98,32 @@ class PluginRegistry {
     text: string,
     context: FormatContext
   ): Promise<FormatResult | null> {
-    const result = await pluginHost.format(plugin.manifest.id, text, context);
+    const result = plugin.run
+      ? runShipped(plugin.run, text, context)
+      : await pluginHost.format(plugin.manifest.id, text, context);
     if (!result || result.text === text) return null;
     return result;
   }
+}
+
+/** A plugin that threw has declined: the document stays as it is. */
+function runShipped(
+  run: NonNullable<LoadedPlugin['run']>,
+  text: string,
+  context: FormatContext
+): FormatResult | null {
+  try {
+    return run(text, context);
+  } catch (error) {
+    console.warn('plugin failed', error);
+    return null;
+  }
+}
+
+/** A folder of the reader's with the same id stands in for the shipped one. */
+function withBundled(own: LoadedPlugin[]): LoadedPlugin[] {
+  const taken = new Set(own.map((p) => p.manifest.id));
+  return [...BUNDLED.filter((p) => !taken.has(p.manifest.id)), ...own];
 }
 
 export const plugins = new PluginRegistry();

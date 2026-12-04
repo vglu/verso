@@ -127,9 +127,14 @@ class WorkspaceStore {
     });
   }
 
+  /** Counts the requests for a root, so that a slow one cannot undo a later one. */
+  private requests = 0;
+
   async setRootFromFile(filePath: string): Promise<void> {
+    const asked = ++this.requests;
     try {
       const root = await resolveTreeRoot(filePath);
+      if (asked !== this.requests) return;
       await this.setRoot(root);
     } catch (e) {
       console.warn('cannot resolve tree root', e);
@@ -148,6 +153,7 @@ class WorkspaceStore {
   }
 
   async setRoot(root: string, { pinned = false }: { pinned?: boolean } = {}): Promise<void> {
+    this.requests += 1;
     this.pinned = pinned;
     if (this.treeRoot === root && this.children[root]) return;
     this.treeRoot = root;

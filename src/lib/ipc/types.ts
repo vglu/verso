@@ -167,8 +167,9 @@ export interface Settings {
   /** `live` renders Markdown in place; `source` shows the file as written. */
   editorMode: 'live' | 'source';
   /**
-   * Path to a user's own theme — one CSS file that overrides design tokens
-   * (docs/themes.md). Null means the built-in light and dark themes.
+   * A theme on top of light and dark — one CSS file that overrides design
+   * tokens (docs/themes.md): `builtin:<id>` for one that ships, otherwise the
+   * path of the reader's own. Null means plain light and dark.
    */
   themeFile: string | null;
   /**
@@ -236,8 +237,16 @@ export type MenuActionId =
   | 'exportHtml'
   | 'print'
   | 'about'
-  | 'quit';
+  | 'quit'
+  // An enabled plugin, run by name.
+  | `plugin:${string}`;
 
 export interface MenuActionPayload {
   id: MenuActionId;
+}
+
+/** The themes folder and the stylesheets found in it. */
+export interface ThemeFolder {
+  dir: string;
+  themes: { name: string; path: string }[];
 }

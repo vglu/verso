@@ -7,9 +7,10 @@
   import { pickThemeFile } from '../ipc/dialogs';
   import { plugins } from '../plugins/registry.svelte';
   import { SANDBOX, type PluginFailure } from '../plugins/host';
-  import { pluginsDir } from '../ipc/commands';
+  import { pluginsDir, themesList } from '../ipc/commands';
+  import type { ThemeFolder } from '../ipc/types';
+  import { BUILT_IN_THEMES } from '../ui/themes';
   import { revealInOs } from '../ipc/commands';
-  import { tip } from '../ui/tooltip';
 
   async function openPluginsFolder(): Promise<void> {
     try {
@@ -31,13 +32,51 @@
     { value: 'system', labelKey: 'settings.themeSystem' }
   ];
 
-  async function chooseTheme(): Promise<void> {
-    const picked = await pickThemeFile(settings.value.themeFile);
+  /** What the themes folder holds; read again whenever the window returns. */
+  let folder = $state<ThemeFolder | null>(null);
+
+  async function readThemes(): Promise<void> {
+    try {
+      folder = await themesList();
+    } catch (e) {
+      console.warn('cannot read the themes folder', e);
+    }
+  }
+  void readThemes();
+
+  const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
+
+  /** A theme chosen from somewhere else stays in the list, under its name. */
+  const elsewhere = $derived.by(() => {
+    const value = settings.value.themeFile;
+    if (!value) return null;
+    const listed =
+      BUILT_IN_THEMES.some((x) => x.value === value) ||
+      (folder?.themes.some((x) => x.path === value) ?? false);
+    return listed ? null : value;
+  });
+
+  const ANOTHER = ':choose';
+
+  async function chooseTheme(select: HTMLSelectElement): Promise<void> {
+    const value = select.value;
+    if (value !== ANOTHER) {
+      settings.setThemeFile(value || null);
+      return;
+    }
+    // The list goes back to what is in force until a file is actually picked.
+    select.value = settings.value.themeFile ?? '';
+    const picked = await pickThemeFile(folder?.dir);
     if (picked) settings.setThemeFile(picked);
   }
 
-  function themeName(path: string): string {
-    return path.split(/[\\/]/).pop() ?? path;
+  async function openThemesFolder(): Promise<void> {
+    try {
+      folder = await themesList();
+      await revealInOs(folder.dir);
+    } catch (e) {
+      console.warn('cannot open the themes folder', e);
+    }
   }
 
   const autosaveModes: { value: AutosaveSetting; labelKey: string }[] = [
@@ -68,6 +107,8 @@
   }
 </script>
 
+<svelte:window onfocus={() => void readThemes()} />
+
 <Modal title={t('settings.title')} {onClose}>
   <div class="rows">
     <section class="group" aria-labelledby="settings-appearance">
@@ -90,23 +131,38 @@
       </div>
 
       <!-- A theme is one CSS file that overrides design tokens (docs/themes.md).
-           It sits under the built-in theme choice because that is what it
-           replaces. -->
+           It sits under light and dark because it is laid over them. -->
       <div class="row">
         <span class="label">{t('settings.customTheme')}</span>
-        <div class="theme-file">
-          {#if settings.value.themeFile}
-            <span class="theme-name" use:tip={settings.value.themeFile}>
-              {themeName(settings.value.themeFile)}
-            </span>
-            <button class="btn" onclick={chooseTheme}>{t('settings.themeChange')}</button>
-            <button class="btn" onclick={() => settings.setThemeFile(null)}>
-              {t('settings.themeRemove')}
-            </button>
-          {:else}
-            <button class="btn" onclick={chooseTheme}>{t('settings.themeChoose')}</button>
+        <select
+          class="theme-select"
+          aria-label={t('settings.customTheme')}
+          value={settings.value.themeFile ?? ''}
+          onchange={(e) => void chooseTheme(e.currentTarget)}
+        >
+          <option value="">{t('settings.themeNone')}</option>
+          <optgroup label={t('settings.themesIncluded')}>
+            {#each BUILT_IN_THEMES as theme (theme.value)}
+              <option value={theme.value}>{theme.name}</option>
+            {/each}
+          </optgroup>
+          {#if folder?.themes.length}
+            <optgroup label={t('settings.themesOwn')}>
+              {#each folder.themes as theme (theme.path)}
+                <option value={theme.path}>{theme.name}</option>
+              {/each}
+            </optgroup>
           {/if}
-        </div>
+          {#if elsewhere}
+            <option value={elsewhere}>{fileName(elsewhere)}</option>
+          {/if}
+          <option value={ANOTHER}>{t('settings.themeChoose')}</option>
+        </select>
+      </div>
+
+      <div class="row">
+        <span class="hint">{t('settings.themesHint')}</span>
+        <button class="btn" onclick={openThemesFolder}>{t('settings.themesFolder')}</button>
       </div>
 
       {#if settings.themeError}
@@ -269,9 +325,7 @@
         <p class="plugin-error" role="status">{failureText(plugins.failures[SANDBOX])}</p>
       {/if}
 
-      {#if plugins.installed.length === 0 && plugins.broken.length === 0 && !plugins.loadError}
-        <p class="hint">{t('settings.pluginsEmpty')}</p>
-      {/if}
+      <p class="hint">{t('settings.pluginsHint')}</p>
 
       {#if plugins.installed.length > 0}
         <ul class="plugin-list">
@@ -286,13 +340,13 @@
                 />
                 <span class="plugin-text">
                   <span class="plugin-name">
-                    {plugin.manifest.name}
-                    {#if plugin.manifest.version}<span class="plugin-version"
+                    {plugins.title(plugin)}
+                    {#if plugin.manifest.version && !plugin.bundled}<span class="plugin-version"
                         >{plugin.manifest.version}</span
                       >{/if}
                   </span>
-                  {#if plugin.manifest.description}
-                    <span class="plugin-desc">{plugin.manifest.description}</span>
+                  {#if plugins.summary(plugin)}
+                    <span class="plugin-desc">{plugins.summary(plugin)}</span>
                   {/if}
                   {#if plugins.failures[plugin.manifest.id]}
                     <span class="plugin-error" role="status"
@@ -365,21 +419,9 @@
     color: var(--fg-ui);
   }
 
-  .theme-file {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    min-width: 0;
-  }
-
-  .theme-name {
-    font-size: 12px;
-    color: var(--fg-muted);
-    max-width: 160px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    direction: rtl;
+  .theme-select {
+    min-width: 180px;
+    max-width: 240px;
   }
 
   .hint {

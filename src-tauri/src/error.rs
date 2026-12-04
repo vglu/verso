@@ -58,4 +58,14 @@ impl AppError {
     }
 }
 
+/// Run disk work on the blocking pool. A folder on a drive that does not answer
+/// then occupies a thread of its own, not one the next document is read on.
+pub async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| AppError::io(format!("background task failed: {e}")))?
+}
+
 pub type AppResult<T> = Result<T, AppError>;

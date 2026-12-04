@@ -1,4 +1,4 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{blocking, AppError, AppResult};
 use crate::fsops::atomic::{read_json, write_json};
 use crate::fsops::encoding::decode;
 use crate::paths;
@@ -99,7 +99,12 @@ fn already_on_disk(draft: &Draft) -> bool {
 #[tauri::command]
 pub async fn drafts_list(app: AppHandle) -> AppResult<Vec<DraftInfo>> {
     let dir = paths::drafts_dir(&app)?;
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    // Each draft is compared with its file, wherever that file lives.
+    blocking(move || list_in(&dir)).await
+}
+
+fn list_in(dir: &std::path::Path) -> AppResult<Vec<DraftInfo>> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(Vec::new());
     };
 

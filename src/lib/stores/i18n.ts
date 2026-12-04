@@ -151,10 +151,24 @@ const en: Dict = {
   'save.dontSave': "Don't save",
   'save.cancel': 'Cancel',
   'settings.title': 'Settings',
-  'settings.customTheme': 'Your own theme',
-  'settings.themeChoose': 'Choose a CSS file…',
-  'settings.themeChange': 'Change…',
-  'settings.themeRemove': 'Remove',
+  'settings.customTheme': 'Colour theme',
+  'settings.themeNone': 'None',
+  'settings.themesIncluded': 'Included',
+  'settings.themesOwn': 'Your themes folder',
+  'settings.themesFolder': 'Open themes folder',
+  'settings.themesHint': 'Put a .css file in the folder and it joins the list.',
+  'settings.pluginsHint':
+    'Switch one on, then run it from View → Run Plugin. Your own go in the plugins folder; restart Verso to see them.',
+  'menu.runPlugin': 'Run Plugin',
+  'plugin.bundled.fix-markdown.name': 'Fix Markdown',
+  'plugin.bundled.fix-markdown.desc':
+    'Repairs headings, table rules and unclosed code blocks; tidies blank lines and list markers.',
+  'plugin.bundled.align-tables.name': 'Align Tables',
+  'plugin.bundled.align-tables.desc': 'Pads table columns so the source reads as a table too.',
+  'plugin.bundled.table-of-contents.name': 'Table of Contents',
+  'plugin.bundled.table-of-contents.desc':
+    'A list of the headings between <!-- toc --> markers, kept up to date.',
+  'settings.themeChoose': 'Another file…',
   'settings.themeFailed': 'That theme file could not be read — using the built-in theme.',
   'settings.theme': 'Theme',
   'settings.themeLight': 'Light',
@@ -181,8 +195,6 @@ const en: Dict = {
   'plugin.failure.worker': 'The plugin sandbox stopped. Switch a plugin off and on to restart it',
   'settings.plugins': 'Plugins',
   'settings.pluginsFolder': 'Open folder',
-  'settings.pluginsEmpty':
-    'No plugins installed. Put a plugin folder in here and restart Verso — a plugin runs no code until you switch it on.',
   'settings.language': 'Language',
   'settings.fontSize': 'Font size',
   'settings.maxWidth': 'Text width, at most',
@@ -405,10 +417,25 @@ const uk: Dict = {
   'save.dontSave': 'Не зберігати',
   'save.cancel': 'Скасувати',
   'settings.title': 'Налаштування',
-  'settings.customTheme': 'Власна тема',
-  'settings.themeChoose': 'Вибрати CSS-файл…',
-  'settings.themeChange': 'Замінити…',
-  'settings.themeRemove': 'Прибрати',
+  'settings.customTheme': 'Колірна тема',
+  'settings.themeNone': 'Немає',
+  'settings.themesIncluded': 'У комплекті',
+  'settings.themesOwn': 'Ваша тека тем',
+  'settings.themesFolder': 'Відкрити теку тем',
+  'settings.themesHint': 'Покладіть .css у теку — і він з’явиться у списку.',
+  'settings.pluginsHint':
+    'Увімкніть плагін і запускайте його з Вигляд → Запустити плагін. Власні кладіть у теку плагінів і перезапустіть Verso.',
+  'menu.runPlugin': 'Запустити плагін',
+  'plugin.bundled.fix-markdown.name': 'Виправити Markdown',
+  'plugin.bundled.fix-markdown.desc':
+    'Лагодить заголовки, лінійки таблиць і незакриті блоки коду; впорядковує порожні рядки та маркери списків.',
+  'plugin.bundled.align-tables.name': 'Вирівняти таблиці',
+  'plugin.bundled.align-tables.desc':
+    'Доповнює стовпці пробілами, щоб і джерело читалося як таблиця.',
+  'plugin.bundled.table-of-contents.name': 'Зміст',
+  'plugin.bundled.table-of-contents.desc':
+    'Список заголовків між позначками <!-- toc -->, який оновлюється.',
+  'settings.themeChoose': 'Інший файл…',
   'settings.themeFailed': 'Файл теми не прочитався — працює вбудована тема.',
   'settings.theme': 'Тема',
   'settings.themeLight': 'Світла',
@@ -436,8 +463,6 @@ const uk: Dict = {
     'Пісочниця плагінів зупинилася. Вимкніть і ввімкніть плагін, щоб перезапустити',
   'settings.plugins': 'Плагіни',
   'settings.pluginsFolder': 'Відкрити теку',
-  'settings.pluginsEmpty':
-    'Плагінів не встановлено. Покладіть теку плагіна в цю теку й перезапустіть Verso — код плагіна не виконується, доки ви його не увімкнете.',
   'settings.language': 'Мова',
   'settings.fontSize': 'Розмір шрифту',
   'settings.maxWidth': 'Ширина тексту, не більше',
@@ -585,7 +610,8 @@ export function menuLabels(): Record<string, string> {
 
   const out: Record<string, string> = {};
   for (const id of ids) out[id] = t(`menu.${id}`);
-  for (const part of ['file', 'edit', 'view', 'help']) out[`menu.${part}`] = t(`menu.${part}`);
+  for (const part of ['file', 'edit', 'view', 'help', 'runPlugin'])
+    out[`menu.${part}`] = t(`menu.${part}`);
   return out;
 }
 

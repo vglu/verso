@@ -16,6 +16,8 @@ export default defineConfig({
   resolve: { conditions: ['browser'] },
   test: {
     environment: 'jsdom',
+    // The shipped themes are read as text; by default CSS arrives empty here.
+    css: { include: [/docs[\\/]themes/] },
     include: ['tests-ui/**/*.test.ts'],
     setupFiles: ['tests-ui/setup.ts'],
     globals: true

@@ -31,6 +31,23 @@ export function headingSlug(text: string): string {
     .replace(/\s/g, '-');
 }
 
+/**
+ * The heading a `#…` link means. A name used twice gets `-1`, `-2` on its
+ * later uses, as on GitHub — unless a heading is really called that.
+ */
+export function headingFor<T extends { text: string }>(
+  headings: readonly T[],
+  slug: string
+): T | undefined {
+  const exact = headings.find((heading) => headingSlug(heading.text) === slug);
+  if (exact) return exact;
+  const numbered = slug.match(/^(.*)-(\d+)$/);
+  if (!numbered) return undefined;
+  return headings.filter((heading) => headingSlug(heading.text) === numbered[1])[
+    Number(numbered[2])
+  ];
+}
+
 /** What a click on a link does. */
 export async function followReference(
   href: string,

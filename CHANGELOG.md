@@ -4,6 +4,32 @@ All notable changes to Verso are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] — 2026-12-04
+
+### Added
+
+- **The five colour themes come with Verso.** Pick one in Settings → Colour
+  theme. Your own `.css` files go in the themes folder, which the same screen
+  opens, and appear in the list.
+- **Three plugins come with Verso,** switched off until you want them: Fix
+  Markdown, Align Tables and Table of Contents.
+- **View → Run Plugin** runs one plugin by name.
+
+### Fixed
+
+- **A folder that does not answer no longer holds up the window.** On start,
+  the menu, drag and drop and the other documents waited for the folder tree,
+  for file watching and for recovered drafts. Now none of them is waited for,
+  and open files are checked side by side.
+- **`#…` links to a heading used twice** (`#name-1`) now find it.
+- The example plugin no longer turns `* * *` into a list item, or restarts the
+  numbering of a list with blank lines in it.
+
+### Changed
+
+- KaTeX, CodeMirror and a few Rust libraries were brought up to date, with no
+  major version changes.
+
 ## [0.8.0] — 2026-12-04
 
 ### Added

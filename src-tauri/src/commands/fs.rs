@@ -1,4 +1,4 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{blocking, AppError, AppResult};
 use crate::fsops::atomic::atomic_write;
 use crate::fsops::encoding::{decode, encode_lines, endings_for, Encoding, Eol};
 use crate::paths;
@@ -161,8 +161,7 @@ pub async fn save_file(
 
 #[tauri::command]
 pub async fn stat_file(path: String) -> AppResult<StatResult> {
-    let p = PathBuf::from(&path);
-    match std::fs::metadata(&p) {
+    blocking(move || match std::fs::metadata(PathBuf::from(&path)) {
         Ok(m) => Ok(StatResult {
             mtime_ms: paths::mtime_ms(&m),
             exists: true,
@@ -171,7 +170,8 @@ pub async fn stat_file(path: String) -> AppResult<StatResult> {
             mtime_ms: 0,
             exists: false,
         }),
-    }
+    })
+    .await
 }
 
 /// Grant the webview the folder one picture lives in.

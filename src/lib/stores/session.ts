@@ -143,9 +143,11 @@ export async function restoreSession({
 
   // The folder tree only follows the session when nothing else has set it —
   // a double-clicked document has already pointed it at its own folder.
-  if (!workspace.treeRoot) {
-    if (state.treeRoot) await workspace.setRoot(state.treeRoot).catch(() => undefined);
-    else if (tabs.active?.path) await workspace.setRootFromFile(tabs.active.path);
+  // Never awaited: a folder on a drive that does not answer must not hold up
+  // the documents, the menu or the window.
+  if (!workspace.treeRoot && !workspace.rootPending) {
+    if (state.treeRoot) void workspace.setRoot(state.treeRoot);
+    else if (tabs.active?.path) workspace.scheduleRootFromFile(tabs.active.path);
   }
 
   return { opened, activeIndex };

@@ -75,7 +75,6 @@ export function format(text, context) {
     // — blank lines —
     if (line.trim() === '') {
       blankRun += 1;
-      counters.clear();
       if (blankRun > 1) {
         touched += 1;
         continue;
@@ -90,6 +89,13 @@ export function format(text, context) {
     const trimmed = hardBreak ? line.replace(/\s+$/, '') + '  ' : line.replace(/\s+$/, '');
     if (trimmed !== line) touched += 1;
     line = trimmed;
+
+    // — a thematic break: `* * *` is a rule, not a list item —
+    if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) {
+      counters.clear();
+      out.push(line);
+      continue;
+    }
 
     // — list markers —
     const bullet = line.match(/^(\s*)([*+-])(\s+)(.*)$/);
@@ -113,7 +119,8 @@ export function format(text, context) {
       continue;
     }
 
-    counters.clear();
+    // Text at the margin ends the list; indented text belongs to an item.
+    if (!/^\s/.test(line)) counters.clear();
     out.push(line);
   }
 

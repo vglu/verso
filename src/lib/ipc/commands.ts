@@ -14,6 +14,7 @@ import type {
   SessionState,
   Settings,
   StatResult,
+  ThemeFolder,
   TreeEntry
 } from './types';
 
@@ -46,8 +47,12 @@ export const watchPaths = (paths: string[]): Promise<void> => invoke('watch_path
  * The menu is built in Rust but translated here: one dictionary, in the place
  * where every other string in the application lives.
  */
-export const setMenuLabels = (labels: Record<string, string>): Promise<void> =>
-  invoke('set_menu_labels', { labels });
+export const themesList = (): Promise<ThemeFolder> => invoke('themes_list');
+
+export const setMenuLabels = (
+  labels: Record<string, string>,
+  plugins: { id: string; name: string }[] = []
+): Promise<void> => invoke('set_menu_labels', { labels, plugins });
 
 /** The text of a user's theme file. A theme is one CSS file (docs/themes.md). */
 export const readTheme = (path: string): Promise<string> => invoke('read_theme', { path });

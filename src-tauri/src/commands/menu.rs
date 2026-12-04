@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::menu::{self, Labels};
+use crate::menu::{self, Labels, PluginItem};
 use tauri::AppHandle;
 
 /// Rebuild the native menu with labels from the frontend.
@@ -9,8 +9,12 @@ use tauri::AppHandle;
 /// once the settings are loaded and again whenever the language changes, so
 /// the menu is in the same language as everything else in the window.
 #[tauri::command]
-pub async fn set_menu_labels(app: AppHandle, labels: Labels) -> AppResult<()> {
-    let menu = menu::build_with(&app, &labels)
+pub async fn set_menu_labels(
+    app: AppHandle,
+    labels: Labels,
+    plugins: Vec<PluginItem>,
+) -> AppResult<()> {
+    let menu = menu::build_with(&app, &labels, &plugins)
         .map_err(|e| crate::error::AppError::io(format!("menu rebuild failed: {e}")))?;
     app.set_menu(menu)
         .map_err(|e| crate::error::AppError::io(format!("menu install failed: {e}")))?;

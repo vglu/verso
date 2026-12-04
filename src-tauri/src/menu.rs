@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -6,6 +6,13 @@ use tauri::{AppHandle, Emitter, Runtime};
 #[derive(Debug, Clone, Serialize)]
 pub struct MenuActionPayload {
     pub id: String,
+}
+
+/// An enabled plugin, offered by name under View.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PluginItem {
+    pub id: String,
+    pub name: String,
 }
 
 /// Labels for the menu, supplied by the frontend.
@@ -25,10 +32,14 @@ fn label<'a>(labels: &'a Labels, id: &str, fallback: &'a str) -> &'a str {
 /// close tab...). Keeping them here rather than in the webview means one
 /// place decides what Ctrl+S does, and the OS shows the shortcut to the user.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    build_with(app, &Labels::new())
+    build_with(app, &Labels::new(), &[])
 }
 
-pub fn build_with<R: Runtime>(app: &AppHandle<R>, l: &Labels) -> tauri::Result<Menu<R>> {
+pub fn build_with<R: Runtime>(
+    app: &AppHandle<R>,
+    l: &Labels,
+    plugins: &[PluginItem],
+) -> tauri::Result<Menu<R>> {
     let new_file = MenuItemBuilder::with_id("newFile", label(l, "newFile", "New File"))
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
@@ -168,6 +179,20 @@ pub fn build_with<R: Runtime>(app: &AppHandle<R>, l: &Labels) -> tauri::Result<M
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
 
+    // One plugin at a time, by name: Format Document stops at the first one
+    // that has something to say, so the others need a door of their own.
+    let mut run_plugin = SubmenuBuilder::new(app, label(l, "menu.runPlugin", "Run Plugin"));
+    for plugin in plugins {
+        // `&` marks a mnemonic in a native menu; a name means it literally.
+        let item = MenuItemBuilder::with_id(
+            format!("plugin:{}", plugin.id),
+            plugin.name.replace('&', "&&"),
+        )
+        .build(app)?;
+        run_plugin = run_plugin.item(&item);
+    }
+    let run_plugin = run_plugin.enabled(!plugins.is_empty()).build()?;
+
     let view = SubmenuBuilder::new(app, label(l, "menu.view", "View"))
         .item(&toggle_sidebar)
         .item(&toggle_outline)
@@ -179,6 +204,7 @@ pub fn build_with<R: Runtime>(app: &AppHandle<R>, l: &Labels) -> tauri::Result<M
         .item(&unfold_all)
         .separator()
         .item(&format_doc)
+        .item(&run_plugin)
         .separator()
         .item(&zoom_in)
         .item(&zoom_out)

@@ -604,9 +604,8 @@ class TabsStore {
 
   /** Re-check every open file — cheap safety net when the window regains focus. */
   async recheckAll(): Promise<void> {
-    for (let i = 0; i < this.tabs.length; i++) {
-      await this.lifecycle.recheck(this.tabs[i]!);
-    }
+    // Side by side: a file on a slow drive keeps nobody else waiting.
+    await Promise.all(this.tabs.map((tab) => this.lifecycle.recheck(tab)));
   }
 
   /** Drop recovered text and go back to what the file on disk holds. */

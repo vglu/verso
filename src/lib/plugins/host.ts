@@ -20,7 +20,12 @@ export interface PluginManifest {
 export interface LoadedPlugin {
   manifest: PluginManifest;
   source: string;
+  /** Where it lives; empty for one that ships with the application. */
   dir: string;
+  /** It came with Verso. */
+  bundled?: boolean;
+  /** A shipped one runs here; a reader's own runs from `source` in the sandbox. */
+  run?: (text: string, context: FormatContext) => FormatResult | null;
 }
 
 export type BrokenReason =

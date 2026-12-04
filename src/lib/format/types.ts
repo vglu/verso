@@ -22,6 +22,11 @@ export interface FormatContext {
   selection: { from: number; to: number } | null;
   /** The reader's indent preference, in spaces. */
   indent: number;
+  /**
+   * The reader chose this formatter by name, rather than Format Document
+   * trying whatever fits. A formatter that adds something new waits for this.
+   */
+  requested?: boolean;
 }
 
 export interface FormatResult {

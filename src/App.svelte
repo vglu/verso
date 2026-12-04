@@ -35,12 +35,13 @@
   // modules here import it statically), so loading it again on demand only
   // bought an await on the path a reader takes to open a linked document.
   import { baseName } from './lib/editor/pathUtil';
-  import { followReference, headingSlug } from './lib/editor/references';
+  import { followReference, headingFor } from './lib/editor/references';
   import { pushJump } from './lib/editor/history';
   import { windowCommand, type WindowCommand } from './lib/ui/keys';
   import { isMarkdownFile } from './lib/editor/language';
   import { exportToHtml, printDocument, type ExportRequest } from './lib/export';
-  import { formatDocument } from './lib/format';
+  import { formatDocument, runPlugin } from './lib/format';
+  import { isBuiltInTheme } from './lib/ui/themes';
 
   /** What the window accepts by drag and drop. Mirrors the open dialog. */
   const OPENABLE =
@@ -68,9 +69,10 @@
   $effect(() => {
     // Expanded sub-folders too: the watcher does not look inside folders.
     const expanded = Object.keys(workspace.expanded).filter((dir) => workspace.expanded[dir]);
-    const extras = [workspace.treeRoot, settings.value.themeFile, ...expanded].filter(
-      (p): p is string => Boolean(p)
-    );
+    // A shipped theme is not a file to watch.
+    const theme = settings.value.themeFile;
+    const own = theme && !isBuiltInTheme(theme) ? theme : null;
+    const extras = [workspace.treeRoot, own, ...expanded].filter((p): p is string => Boolean(p));
     tabs.setWatchExtras(extras);
   });
 
@@ -183,7 +185,7 @@
    * an edit that changes no text would still cost a clean file its clean
    * state and a place in the undo history.
    */
-  async function formatActive(): Promise<void> {
+  async function formatActive(plugin?: string): Promise<void> {
     const tab = activeTab;
     const handle = tab ? tabs.handleOf(tab.id) : null;
     if (!tab || !handle) return;
@@ -198,7 +200,9 @@
     // replacing text that is no longer there would undo whatever was typed
     // in the meantime.
     const before = handle.getContent();
-    const result = await formatDocument(before, tab.fileName);
+    const result = plugin
+      ? await runPlugin(plugin, before, tab.fileName)
+      : await formatDocument(before, tab.fileName);
     if (!result) {
       notice = t('format.none');
       return;
@@ -227,7 +231,7 @@
       external: openExternal,
       document: openPath,
       anchor: (slug) => {
-        const heading = workspace.outline.find((item) => headingSlug(item.text) === slug);
+        const heading = headingFor(workspace.outline, slug);
         if (heading) revealHeading(heading.from);
       }
     });
@@ -315,6 +319,10 @@
   function runAction(id: MenuActionId): void {
     // A question is on screen; the menu must not act behind it.
     if (closing.question && id !== 'quit') return;
+    if (id.startsWith('plugin:')) {
+      void formatActive(id.slice('plugin:'.length));
+      return;
+    }
     switch (id) {
       case 'newFile':
         newFile();
@@ -527,10 +535,18 @@
 
       booted = true;
 
-      const drafts = await draftsList().catch(() => [] as DraftInfo[]);
-      pendingRecovery = drafts.filter((d) => tabs.indexOfPath(d.path) < 0);
-
-      await tabs.syncWatchList();
+      // Neither is awaited: both go to the disk for every document there is,
+      // and one unreachable folder must not leave the window without its menu.
+      void draftsList()
+        .catch(() => [] as DraftInfo[])
+        .then((drafts) => {
+          // By the time this answers the reader may have documents of their
+          // own open, drafts included.
+          pendingRecovery = drafts.filter(
+            (d) => tabs.indexOfPath(d.path) < 0 && !tabs.tabs.some((tab) => tab.id === d.docId)
+          );
+        });
+      void tabs.syncWatchList();
 
       unlisteners.push(
         await onFsChanged(async ({ path, kind }) => {

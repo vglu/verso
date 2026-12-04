@@ -1,4 +1,4 @@
-use crate::error::{AppError, AppResult};
+use crate::error::{blocking, AppError, AppResult};
 use crate::paths;
 use serde::Serialize;
 use std::path::Path;
@@ -23,14 +23,18 @@ pub struct TreeEntry {
 /// is drawn for every folder either way; nothing ever read the answer.
 #[tauri::command]
 pub async fn list_dir(app: AppHandle, path: String) -> AppResult<Vec<TreeEntry>> {
-    let entries = read_level(Path::new(&path))?;
+    blocking(move || list_dir_now(&app, &path)).await
+}
+
+fn list_dir_now(app: &AppHandle, path: &str) -> AppResult<Vec<TreeEntry>> {
+    let entries = read_level(Path::new(path))?;
 
     // Pictures live wherever the writer put them, and that is often not beside
     // the document: `docs/guide/page.md` pointing at `../images/diagram.png`
     // is an ordinary layout, and until now it drew a broken-image box. Opening
     // a document allows its own folder; opening a folder allows that folder,
     // which is the project the reader is working in.
-    if let Ok(dir) = std::fs::canonicalize(Path::new(&path)) {
+    if let Ok(dir) = std::fs::canonicalize(Path::new(path)) {
         // Verbatim on purpose; see allow_asset_dir in commands/fs.rs.
         app.asset_protocol_scope().allow_directory(&dir, true).ok();
     }
@@ -83,11 +87,14 @@ fn read_level(path: &Path) -> AppResult<Vec<TreeEntry>> {
 
 #[tauri::command]
 pub async fn resolve_tree_root(file_path: String) -> AppResult<String> {
-    let p = paths::canonicalize(Path::new(&file_path))?;
-    let parent = p
-        .parent()
-        .ok_or_else(|| AppError::io(format!("no parent directory for {}", p.display())))?;
-    Ok(parent.to_string_lossy().to_string())
+    blocking(move || {
+        let p = paths::canonicalize(Path::new(&file_path))?;
+        let parent = p
+            .parent()
+            .ok_or_else(|| AppError::io(format!("no parent directory for {}", p.display())))?;
+        Ok(parent.to_string_lossy().to_string())
+    })
+    .await
 }
 
 /// Directories that never contain documents the user wants to browse.

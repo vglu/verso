@@ -64,3 +64,16 @@ export async function formatDocument(
 
   return null;
 }
+
+/** Run one plugin, chosen by name. Null when it has nothing to say. */
+export async function runPlugin(
+  id: string,
+  text: string,
+  fileName: string
+): Promise<{ text: string; note?: string; by: string } | null> {
+  const context = { ...contextFor(fileName, null), requested: true };
+  const plugin = plugins.formattersFor(context.ext).find((p) => p.manifest.id === id);
+  if (!plugin) return null;
+  const result = await plugins.format(plugin, text, context);
+  return result ? { ...result, by: plugin.manifest.name } : null;
+}

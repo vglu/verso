@@ -33,13 +33,13 @@ class SettingsStore {
     }
     this.loaded = true;
     setLang(this.value.uiLang);
-    this.syncMenuLanguage();
+    this.syncMenu();
     this.applyTheme(false);
     this.applyTypography();
     this.applyZoom();
     this.watchSystemTheme();
     void this.applyUserTheme();
-    void plugins.load(this.value.enabledPlugins);
+    void plugins.load(this.value.enabledPlugins).then(() => this.syncMenu());
   }
 
   /**
@@ -68,6 +68,8 @@ class SettingsStore {
     }
 
     const result = await loadUserTheme(path);
+    // Another one was chosen while this one was being read.
+    if (path !== this.value.themeFile) return this.applyUserTheme();
     // A theme that has been moved or deleted leaves the application in its
     // built-in colours and says so, rather than failing silently or refusing
     // to start.
@@ -91,7 +93,7 @@ class SettingsStore {
     if (themeChanged) this.applyTheme(true);
     if (patch.uiLang !== undefined) {
       setLang(this.value.uiLang);
-      this.syncMenuLanguage();
+      this.syncMenu();
     }
     if (patch.editorFontSize !== undefined || patch.editorMaxWidth !== undefined) {
       this.applyTypography();
@@ -100,24 +102,29 @@ class SettingsStore {
     this.persist();
   }
 
+  /** Whether the menu is no longer the one Rust built. */
+  private menuRebuilt = false;
+
   /**
-   * Hand the native menu its labels in the current language.
+   * Hand the native menu its labels in the current language, and the plugins
+   * that can be run from it.
    *
    * The menu is built in Rust, before the frontend knows anything, so it
-   * starts out in English and is re-labelled the moment the settings are
-   * loaded. Failing is not worth interrupting anyone over: an English menu is
-   * a blemish, not a broken application.
+   * starts out in English with no plugins. Failing is not worth interrupting
+   * anyone over: such a menu is a blemish, not a broken application.
    */
-  private syncMenuLanguage(): void {
-    // Rust builds the menu in English, so an English window needs nothing —
-    // and rebuilding a native menu bar is not free, least of all while the
-    // first document is trying to paint.
-    if (getLang() === 'en') return;
+  private syncMenu(): void {
+    const items = plugins.runnable();
+    // An English window without plugins needs nothing — and rebuilding a
+    // native menu bar is not free, least of all while the first document is
+    // trying to paint.
+    if (!this.menuRebuilt && getLang() === 'en' && items.length === 0) return;
+    this.menuRebuilt = true;
 
     // Off the startup path either way: nobody reads the menu bar in the frame
     // where their document appears.
     setTimeout(() => {
-      void setMenuLabels(menuLabels()).catch((e) => console.warn('menu labels failed', e));
+      void setMenuLabels(menuLabels(), items).catch((e) => console.warn('menu labels failed', e));
     }, 0);
   }
 
@@ -212,6 +219,7 @@ class SettingsStore {
   /** Turn a plugin on or off, and remember it. */
   setPluginEnabled(id: string, on: boolean): void {
     this.update({ enabledPlugins: plugins.setEnabled(id, on) });
+    this.syncMenu();
   }
 
   /** Add a path to the recent list (most recent first, max 10). */

@@ -6,7 +6,23 @@ the code inside it is one function: text goes in, text comes out.
 That is deliberately small. The interface can grow later; it cannot shrink
 once people have written against it.
 
-## Using a plugin
+## The plugins that come with Verso
+
+Switch one on in **Settings → Plugins**, then run it from **View → Run
+Plugin**. They are off until you do.
+
+| Plugin | What it does |
+| --- | --- |
+| **Fix Markdown** | `#Title` gets its space, headings and code blocks get blank lines around them, an unclosed code block is closed, a table rule is matched to its header, bullets and numbering are made consistent. Code, front matter, HTML blocks, formulas and quotes are left as written |
+| **Align Tables** | Pads columns so the pipes line up in the source |
+| **Table of Contents** | Writes links to the headings between `<!-- toc -->` and `<!-- /toc -->`. Run by name it adds them under the title; as part of Format Document it only refreshes a list that is there |
+
+They are part of the application and use the editor's own Markdown parser, so
+they are not examples of the plugin contract — for that, see below. Their source
+is in [`src/lib/plugins/bundled`](../src/lib/plugins/bundled). A folder of your
+own with the same `id` replaces the shipped one.
+
+## Installing one of your own
 
 1. Open **Settings → Plugins → Open folder**. That is
    `%APPDATA%\com.verso.app\plugins` on Windows,
@@ -26,7 +42,8 @@ format.
 
 Then **View → Format Document**, or `Alt+Shift+F`. Verso asks its own
 formatters first (JSON, CSV) and then every enabled plugin that offers itself
-for this file type, and stops at the first one with something to say.
+for this file type, and stops at the first one with something to say. To run
+one particular plugin, pick it in **View → Run Plugin**.
 
 If nothing applies — no formatter for this kind of file, or the document is
 already what the formatter would make it — nothing happens at all. That is the
@@ -96,6 +113,7 @@ interface FormatContext {
   ext: string;                                     // "md"
   selection: { from: number; to: number } | null;  // what is selected, if anything
   indent: number;                                  // the reader's indent, in spaces
+  requested?: boolean;                             // run by name, not by Format Document
 }
 ```
 

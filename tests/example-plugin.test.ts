@@ -19,6 +19,14 @@ describe('the example plugin', () => {
     expect(run('* one\n+ two\n- three\n')).toBe('- one\n- two\n- three\n');
   });
 
+  it('leaves a thematic break a thematic break', () => {
+    expect(run('* * *\n')).toBeNull();
+  });
+
+  it('carries the count across the blank lines of a loose list', () => {
+    expect(run('1. one\n\n1. two\n')).toBe('1. one\n\n2. two\n');
+  });
+
   it('renumbers an ordered list in the order it is actually in', () => {
     expect(run('1. one\n1. two\n5. three\n')).toBe('1. one\n2. two\n3. three\n');
   });

@@ -104,6 +104,7 @@ pub fn run() {
             commands::shell::get_startup_files,
             commands::menu::set_menu_labels,
             commands::theme::read_theme,
+            commands::theme::themes_list,
             commands::export::read_image_data_uri,
             commands::export::write_export,
             commands::plugins::plugins_load,

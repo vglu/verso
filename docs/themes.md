@@ -14,13 +14,22 @@ editor, the sidebar, the tabs and the code highlighting.
 }
 ```
 
-Choose your file in **Settings → Your own theme**. It is applied over the
-built-in theme and remembered between sessions, and Verso watches it: save
-the file in your editor and the window repaints, which is the difference
-between writing a theme and guessing at one.
+## Choosing one
 
-Five complete themes ship in `docs/themes/`, and any of them is a reasonable
-place to start:
+**Settings → Colour theme** lists what is available:
+
+- **Included** — the five themes that come with Verso. Nothing to install.
+- **Your themes folder** — every `.css` file you put there. **Open themes
+  folder** takes you to it; the list is re-read when you come back to the
+  window.
+- **Another file…** — a stylesheet kept anywhere else.
+
+The choice is laid over light and dark and remembered between sessions. Verso
+watches a theme of your own: save the file in your editor and the window
+repaints, which is the difference between writing a theme and guessing at one.
+
+To start from an included theme, copy its file from
+[`docs/themes/`](themes/) into your themes folder and edit the copy.
 
 | Theme | |
 | --- | --- |

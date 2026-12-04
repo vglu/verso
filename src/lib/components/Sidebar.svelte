@@ -156,7 +156,10 @@
     {#if workspace.treeRoot}
       <div class="root-name" use:tip={workspace.treeRoot}>{baseName(workspace.treeRoot)}</div>
       {#if rootEntries.length === 0}
-        <div class="hint">{t('sidebar.emptyTree')}</div>
+        <!-- Not until the folder has answered: while it has not, nobody knows. -->
+        {#if workspace.children[workspace.treeRoot]}
+          <div class="hint">{t('sidebar.emptyTree')}</div>
+        {/if}
       {:else}
         <!-- One tab stop for the whole tree; arrows move inside it. -->
         <div
