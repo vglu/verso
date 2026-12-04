@@ -38,7 +38,8 @@ edit in place, and never damages your file.
   appears only on the line your caret touches — and only once you actually
   start interacting, so a freshly opened document stays a clean reading page.
 - **Real tables**, not aligned pipes. Column alignment, inline formatting in
-  cells, click a cell to edit its source.
+  cells. Click a cell and type; add rows and columns, or paste a block from a
+  spreadsheet.
 - **Math and diagrams.** `$E = mc^2$` via KaTeX, ` ```mermaid ` fences via
   Mermaid — both loaded only when a document needs them.
 - **Tabs, folder tree, outline, find & replace**, session restore, section
@@ -101,8 +102,8 @@ Download the installer for your system from the
 
 | System | File |
 | --- | --- |
-| Windows | `Verso_0.7.3_x64-setup.exe` (3.7 MB) or the `.msi` |
-| macOS | `Verso_0.7.3_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
+| Windows | `Verso_0.8.0_x64-setup.exe` (3.7 MB) or the `.msi` |
+| macOS | `Verso_0.8.0_x64.dmg`, or `_aarch64.dmg` on Apple silicon |
 | Linux | `.deb`, `.rpm`, or the `.AppImage` if your distribution is neither |
 
 Every file is listed in `SHA256SUMS.txt` beside them; check it if you like:

@@ -4,6 +4,50 @@ All notable changes to Verso are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] — 2026-12-04
+
+### Added
+
+- **Tables are edited in the grid.** With Reading Mode off, click a cell and
+  type. Tab and Shift+Tab move between cells, Enter goes down a row and adds
+  one at the end, and the arrows cross cell borders. Only the characters you
+  change are written; the rest of the file keeps its bytes.
+- **Rows and columns from a cell menu:** insert above or below, delete a row,
+  add or delete a column, set alignment. Shift+F10 or the menu key opens it.
+- **Paste a block of cells** copied from a spreadsheet or a Markdown table and
+  it fills the table from the open cell. Blank cells in the block clear what
+  they land on. Anything doubtful goes into that one cell as plain text.
+- **A narrow window keeps every toolbar action** — what does not fit moves
+  into a "more" menu.
+- **Settings name the plugins that failed to load**, and why.
+
+### Fixed
+
+- **Ways to lose text.** Saving a tab that had not been read yet could write
+  an empty file; text typed while a save was running was marked as saved; the
+  close dialog could act on another tab; drafts could be deleted before their
+  text was in the file; Quit from the menu did not ask about unsaved work.
+- **An outside change right after your own save was ignored.**
+- **One file opens as one tab.**
+- **Reading Mode refuses every edit**, including shortcuts that slipped past it.
+- **Links in the preview open in tabs**, and the search keys work.
+- **Rendering:** block quotes, empty table cells, reference links and headings
+  with underscores or asterisks come out as written. Data files are no longer
+  read as Markdown on export.
+- **A damaged settings or session file is set aside** as `.corrupt` instead of
+  being overwritten.
+- **One hung plugin no longer takes the others down.**
+
+### Changed
+
+- Narrow windows start with the side panels closed.
+- The breadcrumbs strip is always there, so the text no longer jumps.
+- Grey text has more contrast, and the dark theme, focus rings and keyboard
+  navigation were tightened throughout.
+- Motion is quieter and honours the system's reduced-motion setting.
+- **The first start may offer older drafts** that earlier versions would have
+  hidden. Restore or discard them as you see fit.
+
 ## [0.7.3] — 2026-10-28
 
 ### Fixed
