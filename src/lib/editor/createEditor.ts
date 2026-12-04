@@ -17,6 +17,8 @@ import {
   selectionInTable
 } from './livePreview';
 import { editingField, setEditing } from './livePreview/editing';
+import { tableMenu, type TableMenuRequest } from './livePreview/tableWidget';
+import { flashLine, flashing } from './flashLine';
 import { editorKeymap, type KeymapHooks } from './keymap';
 import { activeOutlineIndex, extractOutline, type OutlineItem } from './outline';
 import { resetMermaid, THEME_CHANGED_EVENT } from './livePreview/richWidgets';
@@ -76,7 +78,8 @@ export interface EditorHandle {
   destroy(): void;
   getOutline(): OutlineItem[];
   getActiveOutlineIndex(): number;
-  revealPos(pos: number): void;
+  /** Scroll there at once; `flash` marks the line for a moment. */
+  revealPos(pos: number, flash?: boolean): void;
   getCursor(): CursorInfo;
   setCursor(pos: number): void;
   getStats(): DocStats;
@@ -135,6 +138,8 @@ export interface CreateEditorOptions {
   onViewportChange?: () => void;
   onLinkClick?: (href: string, event: MouseEvent) => void;
   keymapHooks?: KeymapHooks;
+  /** Draw the table's row and column menu. Without it the grid offers none. */
+  onTableMenu?: (request: TableMenuRequest) => void;
 }
 
 export function createEditor(options: CreateEditorOptions): EditorHandle {
@@ -240,6 +245,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     // file holds it, which is the right tool whenever the rendering gets in
     // the way of the edit.
     previewComp.of(sourceOn || !markdown ? [] : livePreview()),
+    options.onTableMenu ? tableMenu.of(options.onTableMenu) : [],
+    flashing(),
     readerComp.of(readerMode.of(readerOn)),
     readOnlyComp.of(EditorState.readOnly.of(readerOn || fileReadOnly)),
     editorKeymap(options.keymapHooks ?? {}),
@@ -366,12 +373,13 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       return activeOutlineIndex(items, anchor);
     },
 
-    revealPos(pos) {
+    revealPos(pos, flash = false) {
       const clamped = Math.max(0, Math.min(pos, view.state.doc.length));
       view.dispatch({
         selection: { anchor: clamped },
         effects: EditorView.scrollIntoView(clamped, { y: 'start', yMargin: 24 })
       });
+      if (flash) flashLine(view, clamped);
       view.focus();
     },
 

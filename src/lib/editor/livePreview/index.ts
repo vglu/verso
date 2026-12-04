@@ -29,7 +29,8 @@ import {
   HrWidget,
   ImageWidget
 } from './widgets';
-import { focusPosition, pasteIntoCell, tableCaret, tableEdit, TableWidget } from './tableWidget';
+import { pendingCell, tableEdit } from './pendingCell';
+import { focusPosition, pasteIntoCell, tableCaret, TableWidget } from './tableWidget';
 import { cellAt, readGrid } from '../tableModel';
 import { MathWidget, MermaidWidget } from './richWidgets';
 import { frontmatterRange, isInFrontmatter } from '../frontmatter';
@@ -1072,10 +1073,10 @@ export function selectionInTable(state: EditorState): boolean {
 }
 
 /** Paste into the selected table cell; false when the selection is in none. */
-export function pasteIntoTable(view: EditorView, text: string): boolean {
+export function pasteIntoTable(view: EditorView, text: string, html = ''): boolean {
   const table = tableAtSelection(view.state);
   if (!table) return false;
-  pasteIntoCell(view, table.source, table.from, text);
+  pasteIntoCell(view, table.source, table.from, text, html);
   return true;
 }
 
@@ -1225,6 +1226,7 @@ export function livePreview(): Extension {
     // keymap handled — every arrow, every shortcut — never started editing.
     Prec.highest(editingTracker),
     blockPreview,
+    pendingCell(),
     inlinePreview,
     spacing,
     spacingForInserts,

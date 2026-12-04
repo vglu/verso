@@ -226,6 +226,43 @@ describe('the toolbar over a table', () => {
     expect(button('Paste').disabled).toBe(false);
   });
 
+  it('reads a copied column as Ctrl+V does, from the HTML flavour', async () => {
+    const flavours: Record<string, string> = {
+      'text/plain': 'x\ny\n',
+      'text/html': '<table><tr><td>x</td></tr><tr><td>y</td></tr></table>'
+    };
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: {
+        read: async () => [
+          {
+            types: Object.keys(flavours),
+            getType: async (type: string) => ({ text: async () => flavours[type] })
+          }
+        ],
+        readText: async () => flavours['text/plain']
+      }
+    });
+    const { handle, button } = toolbar();
+    button('Paste').click();
+    await vi.waitFor(() => expect(handle.getContent()).not.toBe(doc));
+    expect(handle.getContent()).toMatch(/\| x +\|[^\n]*\n\| y +\|/);
+  });
+
+  it('falls back to plain text when the clipboard refuses', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: {
+        read: async () => Promise.reject(new Error('NotAllowedError')),
+        readText: async () => 'z'
+      }
+    });
+    const { handle, button } = toolbar();
+    button('Paste').click();
+    await vi.waitFor(() => expect(handle.getContent()).not.toBe(doc));
+    expect(handle.getContent()).toBe(doc.replace('| 1 |', '| 1z |'));
+  });
+
   it('pastes into the cell rather than into the row', async () => {
     vi.stubGlobal('navigator', {
       ...navigator,

@@ -121,6 +121,9 @@
   --t-med: 200ms; /* entrances */
   --t-exit: 140ms; /* exits — always quicker than the matching entrance */
   --t-slow: 300ms; /* theme cross-fade */
+  --t-press-in: 140ms; /* a mark answering a press; kept under reduced motion */
+  --t-appear: 150ms; /* content drawn for the first time */
+  --t-flash: 250ms; /* the line a jump landed on */
 
   /* How far and how much a moving element travels. Reduced motion zeroes
      these, so fades survive while movement does not. */

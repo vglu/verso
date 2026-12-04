@@ -6,7 +6,8 @@
   import { tip } from '../ui/tooltip';
 
   interface Props {
-    onRevealHeading: (pos: number) => void;
+    /** `flash` when the pointer asked: the heading is then marked on arrival. */
+    onRevealHeading: (pos: number, flash?: boolean) => void;
   }
 
   const { onRevealHeading }: Props = $props();
@@ -151,7 +152,7 @@
             class:top={match.item.level === 1}
             aria-current={match.index === workspace.activeOutline ? 'true' : undefined}
             style="padding-left: {10 + (match.item.level - 1) * 11}px"
-            onclick={() => onRevealHeading(match.item.from)}
+            onclick={(e) => onRevealHeading(match.item.from, e.detail > 0)}
             use:tip={match.item.text}
           >
             {#each splitByRanges(match.item.text, match.ranges) as part, i (i)}

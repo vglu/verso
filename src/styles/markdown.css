@@ -264,6 +264,48 @@ input.md-task:checked {
   color: var(--success);
 }
 
+.md-fence-copy.is-copied:not(.is-still) svg {
+  animation: md-copied-in var(--t-press-in) var(--ease-out);
+}
+
+@keyframes md-copied-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-fence-copy.is-copied:not(.is-still) svg {
+    animation-name: md-appear;
+  }
+}
+
+@keyframes md-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A diagram's first drawing arrives; one scrolled back to is simply there. */
+.md-mermaid > svg.md-first-paint {
+  animation: md-appear var(--t-appear) var(--ease-out);
+}
+
+/* The line a click jumped to. */
+.cm-content .cm-line.cm-flash {
+  animation: md-flash var(--t-flash) var(--ease-out) forwards;
+}
+
+@keyframes md-flash {
+  from {
+    background-color: var(--accent-soft);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .md-fence-copy:hover {
     background: var(--bg-active);
@@ -457,48 +499,35 @@ input.md-task:checked {
   outline: none;
 }
 
-.md-table-tools {
+/* Inside the cell's 12px side padding: it covers no text, here or next door. */
+.md-table-handle {
   position: absolute;
-  top: -11px;
-  right: 6px;
-  z-index: 1;
-  display: inline-flex;
-  gap: 1px;
-  padding: 1px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  user-select: none;
-}
-
-.md-table-tools button {
+  top: 7px;
+  right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 18px;
+  width: 10px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-s);
-  background: transparent;
+  background: var(--bg-hover);
   color: var(--fg-muted);
   cursor: pointer;
+  user-select: none;
 }
 
-.md-table-tools svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.md-table-handle svg {
+  width: 4px;
+  height: 14px;
+  fill: currentColor;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .md-table-tools button:hover {
-    background: var(--bg-hover);
-    color: var(--fg-ui);
+  .md-table-handle:hover {
+    background: var(--bg-active);
+    color: var(--accent);
   }
 }
 

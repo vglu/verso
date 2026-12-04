@@ -19,7 +19,7 @@
     toggleList,
     toggleQuote
   } from '../editor/format';
-  import { pasteIntoTable } from '../editor/livePreview';
+  import { pasteIntoTable, selectionInTable } from '../editor/livePreview';
 
   interface Props {
     /** Bumped by the parent on every edit and cursor move. */
@@ -78,6 +78,26 @@
   }
 
   /**
+   * The clipboard as a paste into a table needs it: the HTML flavour is what
+   * tells a copied column from a few lines of text. Where only the text may be
+   * read, the text is what gets pasted.
+   */
+  async function readWithHtml(): Promise<{ text: string; html: string }> {
+    try {
+      const items = await navigator.clipboard.read();
+      const flavour = async (type: string): Promise<string> => {
+        const item = items.find((candidate) => candidate.types.includes(type));
+        return item ? (await item.getType(type)).text() : '';
+      };
+      const text = await flavour('text/plain');
+      if (text) return { text, html: await flavour('text/html') };
+    } catch (error) {
+      console.warn('clipboard formats unavailable, reading text only', error);
+    }
+    return { text: await navigator.clipboard.readText(), html: '' };
+  }
+
+  /**
    * Cut, copy and paste go through the system clipboard rather than through
    * `document.execCommand`, which browsers have been retiring for years.
    * Paste is an edit like any other, so it lands in the undo history.
@@ -92,12 +112,14 @@
     try {
       if (kind === 'paste') {
         if (view.state.readOnly) return;
-        const text = await navigator.clipboard.readText();
+        const { text, html } = selectionInTable(view.state)
+          ? await readWithHtml()
+          : { text: await navigator.clipboard.readText(), html: '' };
         if (!text) return;
         handle.beginEditing();
         // In a table the text goes through the cell, not raw into its row.
         // Asked now, not before the await: the selection may have moved.
-        if (!pasteIntoTable(view, text)) {
+        if (!pasteIntoTable(view, text, html)) {
           const at = view.state.selection.main;
           view.dispatch({
             changes: { from: at.from, to: at.to, insert: text },

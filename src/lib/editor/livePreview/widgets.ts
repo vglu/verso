@@ -362,6 +362,8 @@ export class FenceChipWidget extends WidgetType {
       stop(event);
       void navigator.clipboard.writeText(this.code).then(
         () => {
+          // A keyboard press gets the answer at once, without movement.
+          copy.classList.toggle('is-still', (event as MouseEvent).detail === 0);
           copy.classList.add('is-copied');
           copy.innerHTML = `${COPIED_ICON}<span>${t('fence.copied')}</span>`;
           window.setTimeout(() => {

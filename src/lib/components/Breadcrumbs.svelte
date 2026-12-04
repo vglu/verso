@@ -5,7 +5,8 @@
   import { t } from '../stores/i18n';
 
   interface Props {
-    onRevealHeading: (pos: number) => void;
+    /** `flash` when the pointer asked: the heading is then marked on arrival. */
+    onRevealHeading: (pos: number, flash?: boolean) => void;
   }
 
   const { onRevealHeading }: Props = $props();
@@ -51,7 +52,11 @@
   <nav class="crumbs" class:empty={trail.length === 0} aria-label={t('sidebar.outline')}>
     {#each trail as item, i (item.from)}
       {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
-      <button class="crumb" onclick={() => onRevealHeading(item.from)} use:tip={item.text}>
+      <button
+        class="crumb"
+        onclick={(e) => onRevealHeading(item.from, e.detail > 0)}
+        use:tip={item.text}
+      >
         {item.text}
       </button>
     {/each}

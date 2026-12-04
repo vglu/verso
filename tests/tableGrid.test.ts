@@ -6,6 +6,7 @@ import { createEditor, type EditorHandle } from '../src/lib/editor/createEditor'
 import { renderedBlocks } from '../src/lib/editor/livePreview';
 import { editingField } from '../src/lib/editor/livePreview/editing';
 import { spaceAfterTable } from '../src/lib/editor/livePreview';
+import type { TableMenuRequest } from '../src/lib/editor/livePreview/tableWidget';
 import { parseViewFully } from './support/tree';
 
 /**
@@ -28,6 +29,13 @@ const DOC = [
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect = () => new DOMRect();
 
+let menu: TableMenuRequest | null = null;
+
+function pick(label: string): void {
+  (document.querySelector('.md-table-handle') as HTMLElement).click();
+  menu!.items.find((item) => item.label === label)!.onSelect();
+}
+
 function open(doc = DOC, options: { reader?: boolean; readOnly?: boolean } = {}): EditorHandle {
   document.body.innerHTML = '';
   const parent = document.createElement('div');
@@ -38,7 +46,8 @@ function open(doc = DOC, options: { reader?: boolean; readOnly?: boolean } = {})
     dir: '/docs',
     fileName: 'note.md',
     readerMode: options.reader ?? false,
-    readOnly: options.readOnly ?? false
+    readOnly: options.readOnly ?? false,
+    onTableMenu: (request) => (menu = request)
   });
   parseViewFully(handle.view);
   return handle;
@@ -404,11 +413,11 @@ describe('shapes people actually write', () => {
   it('inserts and deletes a column with targeted changes', () => {
     const h = open();
     enter(h, 1, 0);
-    (document.querySelector('[data-table-op="add-column"]') as HTMLElement).click();
+    pick('Add column to the right');
     expect(text(h)).toContain('| Name  |   | Role      |');
     expect(text(h)).toContain('| ----- | --- | --------- |');
     expect(where()).toBe('1:1');
-    (document.querySelector('[data-table-op="delete-column"]') as HTMLElement).click();
+    pick('Delete column');
     expect(text(h)).toBe(DOC);
     h.destroy();
   });

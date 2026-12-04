@@ -1,5 +1,5 @@
-import { redo, undo } from '@codemirror/commands';
-import { Annotation, EditorSelection, type ChangeSpec } from '@codemirror/state';
+import { isolateHistory, redo, undo } from '@codemirror/commands';
+import { Annotation, EditorSelection, Facet, type ChangeSpec } from '@codemirror/state';
 import { EditorView, WidgetType, runScopeHandlers } from '@codemirror/view';
 import { isReaderMode, setEditing } from './editing';
 import { keyOf, parseKey } from '../../ui/keys';
@@ -7,18 +7,25 @@ import { renderInline } from './inline';
 import {
   appendRow,
   cellAt,
+  clipboardCells,
   deleteColumn,
+  deleteRow,
   editCell,
   extendDelimiter,
   fillCell,
   insertColumn,
+  insertRow,
+  pasteCells,
   readGrid,
+  setAlign,
   toDisplayOffset,
   toSourceOffset,
   unescapeCell,
   type CellEdit,
   type Grid
 } from '../tableModel';
+import { pendingAt, setPendingCell, tableEdit } from './pendingCell';
+import type { CellAlign } from './table';
 import { t } from '../../stores/i18n';
 
 /**
@@ -31,11 +38,33 @@ import { t } from '../../stores/i18n';
  * (undo, a formatter, a reload) is read back into the field.
  */
 
-/** A change the grid made itself: the table is still there, only its text moved. */
-export const tableEdit = Annotation.define<boolean>();
-
 /** A selection the grid set, which must not be mistaken for one arriving in it. */
 export const tableCaret = Annotation.define<boolean>();
+
+export interface TableMenuItem {
+  label: string;
+  onSelect: () => void;
+  divider?: boolean;
+  disabled?: boolean;
+  checked?: boolean;
+}
+
+export interface TableMenuRequest {
+  x: number;
+  y: number;
+  /** Asked for from the keyboard: the menu is simply there. */
+  instant: boolean;
+  items: TableMenuItem[];
+}
+
+/**
+ * Who draws the row and column menu. The grid knows what the actions are; the
+ * application owns what a menu looks like.
+ */
+export const tableMenu = Facet.define<
+  (request: TableMenuRequest) => void,
+  ((request: TableMenuRequest) => void) | null
+>({ combine: (openers) => openers[0] ?? null });
 
 interface Session {
   row: number;
@@ -55,6 +84,8 @@ interface Host {
   session: Session | null;
   /** Set while the field's own text is being written to the document. */
   writing: boolean;
+  /** The menu has the keyboard for a moment; the cell stays open under it. */
+  menuOpen: boolean;
 }
 
 const hosts = new WeakMap<HTMLElement, Host>();
@@ -168,7 +199,7 @@ function resync(wrap: HTMLElement, host: Host): void {
   const col = Math.min(session.col, grid.width - 1);
   const td = cellElement(wrap, row, col);
   if (!td?.contains(field)) {
-    close(wrap, host);
+    close(host);
     return;
   }
   if (inSync(host, grid, session)) return;
@@ -192,8 +223,13 @@ function mirrorSelection(wrap: HTMLElement, host: Host): void {
   const { field, session } = host;
   if (!field || !session || session.composing || !wrap.isConnected) return;
   const grid = gridOf(wrap, host);
-  const cell = grid?.rows[session.row]?.cells[session.col];
-  if (!cell) return;
+  const line = grid?.rows[session.row];
+  if (!grid || !line) return;
+  const cell = line.cells[session.col];
+  if (!cell) {
+    standFor(host.view, grid, session, line.to);
+    return;
+  }
 
   const from = cell.segFrom + session.lead;
   const start = from + toSourceOffset(session.source, field.selectionStart);
@@ -204,6 +240,23 @@ function mirrorSelection(wrap: HTMLElement, host: Host): void {
   const main = host.view.state.selection.main;
   if (main.anchor === anchor && main.head === head) return;
   host.view.dispatch({ selection: { anchor, head }, annotations: tableCaret.of(true) });
+}
+
+/** Point the editor's selection at a cell the row does not have yet. */
+function standFor(view: EditorView, grid: Grid, session: Session, pos: number): void {
+  const pending = pendingAt(view.state);
+  if (pending?.pos === pos && pending.col === session.col) return;
+  view.dispatch({
+    selection: { anchor: pos },
+    effects: setPendingCell.of({
+      pos,
+      table: grid.from,
+      end: grid.to,
+      row: session.row,
+      col: session.col
+    }),
+    annotations: tableCaret.of(true)
+  });
 }
 
 /** Write the field's text into the cell. */
@@ -287,24 +340,63 @@ function settle(view: EditorView): void {
   }
 }
 
+/** A change to the table's structure: one undo step of its own. */
+function change(view: EditorView, changes: ChangeSpec[], userEvent: string): void {
+  view.dispatch({
+    changes,
+    userEvent,
+    annotations: [tableEdit.of(true), tableCaret.of(true), isolateHistory.of('full')]
+  });
+}
+
 /**
  * Put `text` into the table starting at `from`, in the cell the selection is
  * in, through the same escaping and flattening that typing goes through.
+ * Several cells' worth fills the grid from that cell on. `html` is the
+ * clipboard's other flavour, where it could be read.
  */
-export function pasteIntoCell(view: EditorView, source: string, from: number, text: string): void {
+export function pasteIntoCell(
+  view: EditorView,
+  source: string,
+  from: number,
+  text: string,
+  html = ''
+): void {
   const grid = readGrid(source, from);
   if (!grid || view.state.readOnly) return;
   const main = view.state.selection.main;
-  const { row, col } = cellAt(grid, main.head);
+  const pending = pendingAt(view.state);
+  const { row, col } = pending?.table === from ? pending : cellAt(grid, main.head);
   const line = grid.rows[row]!;
+
+  const values = clipboardCells(text, html);
+  if (values) {
+    change(view, pasteCells(source, from, row, col, values), 'input.paste');
+    const fresh = readGrid(view.state.doc.sliceString(from), from)?.rows[row]?.cells[col];
+    if (fresh) {
+      view.dispatch({ selection: { anchor: fresh.to }, annotations: tableCaret.of(true) });
+    }
+    return;
+  }
+
+  const flat = text.replace(/\r\n|\r|\n/g, ' ');
   const cell = line.cells[col];
-  if (!cell) return;
+  if (!cell) {
+    if (!flat) return;
+    const fill = fillCell(line, col, flat) as { from: number; insert: string };
+    view.dispatch({
+      changes: row === 0 ? [fill, ...extendDelimiter(grid, col)] : fill,
+      selection: { anchor: line.to + fill.insert.length - 2 },
+      userEvent: 'input.paste',
+      annotations: [tableEdit.of(true), tableCaret.of(true)]
+    });
+    return;
+  }
 
   const current = view.state.doc.sliceString(cell.from, cell.to);
   const shown = unescapeCell(current);
   const at = (pos: number): number =>
     toDisplayOffset(current, Math.max(cell.from, Math.min(pos, cell.to)) - cell.from);
-  const flat = text.replace(/\r\n|\r|\n/g, ' ');
   const value = shown.slice(0, at(main.from)) + flat + shown.slice(at(main.to));
   if (value === shown) return;
 
@@ -319,13 +411,13 @@ export function pasteIntoCell(view: EditorView, source: string, from: number, te
   });
 }
 
-function close(wrap: HTMLElement, host: Host): void {
+function close(host: Host): void {
   const { field } = host;
   if (!field) return;
   const td = field.closest('td, th') as HTMLTableCellElement | null;
   host.field = null;
   host.session = null;
-  wrap.querySelector('.md-table-tools')?.remove();
+  host.menuOpen = false;
   if (!td) return;
 
   const row = (td.parentElement as HTMLTableRowElement).rowIndex;
@@ -352,7 +444,7 @@ function activate(wrap: HTMLElement, row: number, col: number, caret: Caret): vo
     return;
   }
   settle(host.view);
-  close(wrap, host);
+  close(host);
 
   const grid = gridOf(wrap, host);
   if (!grid) return;
@@ -378,7 +470,7 @@ function activate(wrap: HTMLElement, row: number, col: number, caret: Caret): vo
   host.session = session;
   setField(field, unescapeCell(session.source));
   wire(wrap, host, field);
-  td.appendChild(tools(wrap, host));
+  if (host.view.state.facet(tableMenu)) td.appendChild(menuHandle(wrap, host));
 
   field.focus({ preventScroll: true });
   applyCaret(field, caret);
@@ -418,6 +510,10 @@ export function focusPosition(
 ): boolean {
   const grid = readGrid(source, from);
   if (!grid) return false;
+  const pending = pendingAt(view.state);
+  if (pending?.table === from && anchor === head) {
+    return focusCell(view, from, pending.row, pending.col, 'end');
+  }
   const { row, col } = cellAt(grid, head);
   const cell = grid.rows[row]!.cells[col];
   if (!cell) return focusCell(view, from, row, col, 'start');
@@ -440,7 +536,7 @@ function leave(wrap: HTMLElement, host: Host, direction: 1 | -1): void {
   const before = startLine.number > 1 ? startLine.from - 1 : null;
   const target = direction === 1 ? (after ?? before) : (before ?? after);
 
-  close(wrap, host);
+  close(host);
   if (target === null) {
     wrap.focus({ preventScroll: true });
     return;
@@ -518,6 +614,11 @@ function onKey(wrap: HTMLElement, host: Host, event: KeyboardEvent): void {
   const key = event.key;
   const handled = (): void => event.preventDefault();
 
+  if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey && !mod && !event.altKey)) {
+    handled();
+    openMenu(wrap, host, true);
+    return;
+  }
   if (mod && !event.altKey) {
     const letter = key.toLowerCase();
     if (letter === 'z' || letter === 'y') {
@@ -589,6 +690,26 @@ function wire(wrap: HTMLElement, host: Host, field: HTMLTextAreaElement): void {
     if (event.inputType === 'historyUndo') undo(host.view);
     else redo(host.view);
   });
+  field.addEventListener('paste', (event) => {
+    const data = event.clipboardData;
+    if (!own() || !data || host.view.state.readOnly) return;
+    const values = clipboardCells(data.getData('text/plain'), data.getData('text/html'));
+    if (!values) return;
+    event.preventDefault();
+    act(
+      wrap,
+      host,
+      (grid, source, row, col) => ({
+        changes: pasteCells(source, grid.from, row, col, values),
+        row,
+        col
+      }),
+      'input.paste'
+    );
+  });
+  field.addEventListener('focus', () => {
+    host.menuOpen = false;
+  });
   field.addEventListener('keydown', (event) => {
     if (own()) onKey(wrap, host, event);
   });
@@ -599,58 +720,132 @@ function wire(wrap: HTMLElement, host: Host, field: HTMLTextAreaElement): void {
   }
   field.addEventListener('blur', () => {
     // Switching windows blurs without moving focus; the cell stays open then.
-    if (own() && document.activeElement !== field) close(wrap, host);
+    if (own() && document.activeElement !== field && !host.menuOpen) close(host);
   });
 }
 
-const ADD_ICON =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="5" height="10" rx="1"/><path d="M12 5.5v5M9.500 8h5"/></svg>';
-const DELETE_ICON =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="5" height="10" rx="1"/><path d="M9.5 8h5"/></svg>';
+interface Outcome {
+  changes: ChangeSpec[];
+  /** The cell to open afterwards. */
+  row: number;
+  col: number;
+}
 
-function columnOp(wrap: HTMLElement, host: Host, op: 'add' | 'delete'): void {
+/** Run one structural action against the open cell, as the table stands now. */
+function act(
+  wrap: HTMLElement,
+  host: Host,
+  run: (grid: Grid, source: string, row: number, col: number) => Outcome,
+  userEvent = 'input.table'
+): void {
   const { session, view } = host;
+  if (!session || !wrap.isConnected || view.state.readOnly) return;
+  settle(view);
   const grid = gridOf(wrap, host);
-  if (!session || !grid || view.state.readOnly) return;
-  const { row, col } = session;
-  const changes =
-    op === 'add'
-      ? insertColumn(grid, col)
-      : deleteColumn(grid, view.state.doc.sliceString(grid.from, grid.to), col);
+  if (!grid) return;
+  const source = view.state.doc.sliceString(grid.from, grid.to);
+  const { changes, row, col } = run(grid, source, session.row, session.col);
   if (changes.length === 0) return;
 
-  const from = grid.from;
-  const target = op === 'add' ? col + 1 : Math.min(col, grid.width - 2);
-  close(wrap, host);
-  view.dispatch({
-    changes,
-    userEvent: 'input.table',
-    annotations: [tableEdit.of(true), tableCaret.of(true)]
-  });
-  focusCell(view, from, row, target, 'end');
+  close(host);
+  change(view, changes, userEvent);
+  focusCell(view, grid.from, row, col, 'end');
 }
 
-/** The two column buttons that ride on the open cell. */
-function tools(wrap: HTMLElement, host: Host): HTMLElement {
-  const bar = document.createElement('span');
-  bar.className = 'md-table-tools';
+const ALIGNMENTS: readonly [CellAlign, string][] = [
+  ['left', 'table.alignLeft'],
+  ['center', 'table.alignCenter'],
+  ['right', 'table.alignRight'],
+  [null, 'table.alignNone']
+];
 
-  const button = (op: 'add' | 'delete', label: string, icon: string): void => {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.tabIndex = -1;
-    el.dataset.tableOp = `${op}-column`;
-    el.title = label;
-    el.setAttribute('aria-label', label);
-    el.innerHTML = icon;
-    // Keep the keyboard in the cell.
-    el.addEventListener('mousedown', (event) => event.preventDefault());
-    el.addEventListener('click', () => columnOp(wrap, host, op));
-    bar.appendChild(el);
-  };
-  button('add', t('table.addColumn'), ADD_ICON);
-  button('delete', t('table.deleteColumn'), DELETE_ICON);
-  return bar;
+function menuItems(wrap: HTMLElement, host: Host, grid: Grid, session: Session): TableMenuItem[] {
+  const { row, col } = session;
+  const item = (
+    key: string,
+    run: Parameters<typeof act>[2],
+    extra: Partial<TableMenuItem> = {}
+  ): TableMenuItem => ({ label: t(key), onSelect: () => act(wrap, host, run), ...extra });
+
+  return [
+    item(
+      'table.rowAbove',
+      (g, source, r, c) => ({ changes: [insertRow(g, source, r)], row: r, col: c }),
+      { disabled: row === 0 }
+    ),
+    item('table.rowBelow', (g, source, r, c) => ({
+      changes: [insertRow(g, source, r + 1)],
+      row: r + 1,
+      col: c
+    })),
+    item(
+      'table.deleteRow',
+      (g, _source, r, c) => ({
+        changes: deleteRow(g, r),
+        row: Math.min(r, g.rows.length - 2),
+        col: c
+      }),
+      { disabled: row === 0 }
+    ),
+    item(
+      'table.addColumn',
+      (g, _source, r, c) => ({ changes: insertColumn(g, c), row: r, col: c + 1 }),
+      { divider: true }
+    ),
+    item(
+      'table.deleteColumn',
+      (g, source, r, c) => ({
+        changes: deleteColumn(g, source, c),
+        row: r,
+        col: Math.min(c, g.width - 2)
+      }),
+      { disabled: grid.width < 2 }
+    ),
+    ...ALIGNMENTS.map(([align, key], index) =>
+      item(key, (g, source, r, c) => ({ changes: setAlign(g, source, c, align), row: r, col: c }), {
+        divider: index === 0,
+        checked: (grid.align[col] ?? null) === align,
+        disabled: col >= grid.delimiter.cells.length
+      })
+    )
+  ];
+}
+
+/** Offer the row and column actions for the open cell. */
+function openMenu(wrap: HTMLElement, host: Host, instant: boolean): void {
+  const { field, session, view } = host;
+  const open = view.state.facet(tableMenu);
+  const grid = gridOf(wrap, host);
+  const td = field?.closest('td, th');
+  if (!open || !grid || !session || !td || view.state.readOnly) return;
+
+  // By the handle that was pressed, or under the cell for the keyboard.
+  const anchor = (instant ? td : (td.querySelector('.md-table-handle') ?? td)) as Element;
+  const box = anchor.getBoundingClientRect();
+  host.menuOpen = true;
+  open({ x: box.left, y: box.bottom + 4, instant, items: menuItems(wrap, host, grid, session) });
+}
+
+const HANDLE_ICON =
+  '<svg viewBox="0 0 4 16" aria-hidden="true"><circle cx="2" cy="3" r="1.4"/><circle cx="2" cy="8" r="1.4"/><circle cx="2" cy="13" r="1.4"/></svg>';
+
+/**
+ * The one control on the open cell. It lives inside the cell's own padding, so
+ * it never covers text, here or next door.
+ */
+function menuHandle(wrap: HTMLElement, host: Host): HTMLElement {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.tabIndex = -1;
+  el.className = 'md-table-handle';
+  el.title = t('table.actions');
+  el.setAttribute('aria-label', t('table.actions'));
+  el.setAttribute('aria-haspopup', 'menu');
+  el.innerHTML = HANDLE_ICON;
+  // Keep the keyboard in the cell.
+  el.addEventListener('mousedown', (event) => event.preventDefault());
+  el.addEventListener('click', () => openMenu(wrap, host, false));
+  return el;
 }
 
 /** The place in a cell's source that matches where its rendering was clicked. */
@@ -678,7 +873,7 @@ function onMouseDown(wrap: HTMLElement, host: Host, event: MouseEvent): void {
   // In Reading Mode the painted table is left alone, to select and copy.
   if (host.locked || isReaderMode(host.view.state) || event.button !== 0) return;
   const target = event.target as HTMLElement;
-  if (target === host.field || target.closest('.md-table-tools')) return;
+  if (target === host.field || target.closest('.md-table-handle')) return;
   if ((event.ctrlKey || event.metaKey) && target.closest('.md-link')) return;
 
   const td = target.closest('td, th') as HTMLTableCellElement | null;
@@ -745,7 +940,8 @@ export class TableWidget extends WidgetType {
       locked: this.locked,
       field: null,
       session: null,
-      writing: false
+      writing: false,
+      menuOpen: false
     };
     hosts.set(wrap, host);
     wrap.addEventListener('mousedown', (event) => onMouseDown(wrap, host, event));
@@ -768,7 +964,7 @@ export class TableWidget extends WidgetType {
   private apply(wrap: HTMLElement, host: Host): void {
     wrap.classList.toggle('md-table-quoted', this.quoted);
     wrap.classList.toggle('md-table-editable', !this.locked);
-    if (this.locked) close(wrap, host);
+    if (this.locked) close(host);
     paint(wrap, host);
     resync(wrap, host);
     markHit(wrap, this.hit);

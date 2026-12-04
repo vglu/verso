@@ -2,6 +2,7 @@ import { EditorSelection, type EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { setEditing } from './livePreview/editing';
 import { isDelimiterRow } from './livePreview/table';
+import { appendRow as newRow, PREFIX, readGrid, type GridCell } from './tableModel';
 
 /**
  * Moving around a table by keyboard, over the source text.
@@ -9,18 +10,12 @@ import { isDelimiterRow } from './livePreview/table';
  * The table on screen is a rendering; the file is still a handful of lines
  * with pipes in them. Everything here works on those lines and moves only the
  * caret — with one exception, adding a row, which copies the shape of the row
- * above it rather than reformatting anything. A table nobody has touched must
+ * above it rather than reformatting anything. Where the cells are is the table
+ * model's answer, the same one the rendered grid edits by. A table nobody has touched must
  * come back out of the editor byte for byte, however crooked its pipes are.
  */
 
-export interface TableCell {
-  /** The cell's text, without the padding around it. */
-  from: number;
-  to: number;
-  /** The whole slot between two pipes, padding included. */
-  segFrom: number;
-  segTo: number;
-}
+export type TableCell = GridCell;
 
 export interface TableRow {
   from: number;
@@ -35,76 +30,15 @@ export interface TableRegion {
   rows: TableRow[];
 }
 
-/**
- * Offsets of the pipes that actually separate cells.
- *
- * A pipe inside `inline code` or behind a backslash is content, and treating
- * it as a separator splits a cell that the reader never split.
- */
-function separatorPipes(line: string): number[] {
-  const out: number[] = [];
-  let inCode = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!;
-    if (ch === '\\') {
-      i += 1;
-      continue;
-    }
-    if (ch === '`') {
-      inCode = !inCode;
-      continue;
-    }
-    if (ch === '|' && !inCode) out.push(i);
-  }
-  return out;
-}
-
-/** The slots between the separators, with the border pipes' empties dropped. */
-function segmentsOf(line: string): { from: number; to: number }[] {
-  const pipes = separatorPipes(line);
-  if (pipes.length === 0) return [];
-
-  const segments: { from: number; to: number }[] = [];
-  let start = 0;
-  for (const p of pipes) {
-    segments.push({ from: start, to: p });
-    start = p + 1;
-  }
-  segments.push({ from: start, to: line.length });
-
-  // `| a | b |` has an empty slot before the first pipe and after the last.
-  // Those are the border, not columns — the same rule parseTable uses.
-  const blank = (s: { from: number; to: number }): boolean =>
-    line.slice(s.from, s.to).trim().length === 0;
-  if (segments.length > 1 && blank(segments[0]!)) segments.shift();
-  if (segments.length > 1 && blank(segments[segments.length - 1]!)) segments.pop();
-
-  return segments;
-}
-
-export function cellsOfRow(text: string, lineFrom: number): TableCell[] {
-  return segmentsOf(text).map((seg) => {
-    const raw = text.slice(seg.from, seg.to);
-    const lead = raw.length - raw.trimStart().length;
-    const trail = raw.length - raw.trimEnd().length;
-
-    // An empty slot has no text to land on. Sit one space in, so typing gives
-    // `| x |` and not `|x  |`.
-    const empty = raw.trim().length === 0;
-    const from = empty ? Math.min(seg.from + 1, seg.to) : seg.from + lead;
-    const to = empty ? from : seg.to - trail;
-
-    return {
-      from: lineFrom + from,
-      to: lineFrom + to,
-      segFrom: lineFrom + seg.from,
-      segTo: lineFrom + seg.to
-    };
-  });
-}
-
+/** Any pipe that is not escaped: GFM splits on those, code span or not. */
 function looksLikeRow(text: string): boolean {
-  return text.trim().length > 0 && separatorPipes(text).length > 0;
+  return /(?<!\\)(?:\\\\)*\|/.test(text);
+}
+
+/** A line without its quote markers and indentation, and how deeply quoted. */
+function unquote(text: string): { depth: number; body: string } {
+  const prefix = PREFIX.exec(text)![0];
+  return { depth: prefix.split('>').length - 1, body: text.slice(prefix.length) };
 }
 
 /**
@@ -118,16 +52,22 @@ export function tableRegionAt(state: EditorState, pos: number): TableRegion | nu
   const line = state.doc.lineAt(pos);
   if (!looksLikeRow(line.text)) return null;
 
+  // A table ends where its quote does.
+  const { depth } = unquote(line.text);
+  const joins = (n: number): boolean => {
+    const { text } = state.doc.line(n);
+    return looksLikeRow(text) && unquote(text).depth === depth;
+  };
   let first = line.number;
-  while (first > 1 && looksLikeRow(state.doc.line(first - 1).text)) first -= 1;
+  while (first > 1 && joins(first - 1)) first -= 1;
   let last = line.number;
-  while (last < state.doc.lines && looksLikeRow(state.doc.line(last + 1).text)) last += 1;
+  while (last < state.doc.lines && joins(last + 1)) last += 1;
 
   // The delimiter row is what makes a run of pipes a table; the row above it
   // is the header. Anything before that is a paragraph that happens to touch.
   let delimiter = -1;
   for (let n = first + 1; n <= last; n++) {
-    if (isDelimiterRow(state.doc.line(n).text)) {
+    if (isDelimiterRow(unquote(state.doc.line(n).text).body)) {
       delimiter = n;
       break;
     }
@@ -137,14 +77,16 @@ export function tableRegionAt(state: EditorState, pos: number): TableRegion | nu
   const start = delimiter - 1;
   if (line.number < start) return null;
 
-  const rows: TableRow[] = [];
-  for (let n = start; n <= last; n++) {
-    if (n === delimiter) continue;
-    const l = state.doc.line(n);
-    rows.push({ from: l.from, to: l.to, cells: cellsOfRow(l.text, l.from) });
-  }
+  const from = state.doc.line(start).from;
+  const to = state.doc.line(last).to;
+  const grid = readGrid(state.doc.sliceString(from, to), from);
+  if (!grid) return null;
 
-  return { from: state.doc.line(start).from, to: state.doc.line(last).to, rows };
+  const rows = grid.rows.map((row) => {
+    const l = state.doc.lineAt(row.from);
+    return { from: l.from, to: l.to, cells: row.cells };
+  });
+  return { from, to, rows };
 }
 
 /** Where the caret is in the grid, clamped to the nearest cell on its row. */
@@ -177,20 +119,6 @@ export function cellStep(region: TableRegion, pos: number, dir: 1 | -1): TableCe
   return region.rows[row]?.cells[col] ?? null;
 }
 
-/**
- * The same row with its text taken out and its pipes left exactly where they
- * were. Copying the shape is what keeps a hand-aligned table aligned and a
- * ragged one ragged; re-generating the row from a column count would rewrite
- * lines the reader never touched.
- */
-export function blankRowLike(line: string): string {
-  const lead = line.length - line.trimStart().length;
-  const pipes = new Set(separatorPipes(line));
-  let out = line.slice(0, lead);
-  for (let i = lead; i < line.length; i++) out += pipes.has(i) ? '|' : ' ';
-  return out;
-}
-
 function selectCell(view: EditorView, cell: TableCell): void {
   view.dispatch({
     selection:
@@ -221,18 +149,18 @@ function move(view: EditorView, dir: 1 | -1): boolean {
 }
 
 function appendRow(view: EditorView, region: TableRegion): boolean {
-  const lastRow = region.rows[region.rows.length - 1];
-  if (!lastRow) return false;
+  const source = view.state.doc.sliceString(region.from, region.to);
+  const grid = readGrid(source, region.from);
+  if (!grid) return false;
 
-  const insert = `\n${blankRowLike(view.state.doc.sliceString(lastRow.from, lastRow.to))}`;
   view.dispatch({
-    changes: { from: lastRow.to, insert },
+    changes: newRow(grid, source),
     effects: setEditing.of(true),
     userEvent: 'input.table',
     scrollIntoView: true
   });
 
-  const fresh = tableRegionAt(view.state, lastRow.to + 1);
+  const fresh = tableRegionAt(view.state, region.to + 1);
   const first = fresh?.rows[fresh.rows.length - 1]?.cells[0];
   if (first) selectCell(view, first);
   return true;

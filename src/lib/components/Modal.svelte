@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { modalIn, modalOut, scrimIn, scrimOut } from '../ui/motion';
+  import { fade } from 'svelte/transition';
+  import { DURATION, easeOut, modalIn, modalOut, scrimIn, scrimOut } from '../ui/motion';
   import { t } from '../stores/i18n';
 
   interface Props {
@@ -8,9 +9,17 @@
     onClose: () => void;
     children: Snippet;
     footer?: Snippet;
+    /** When it changes, the dialog stays and its words are new: they fade in. */
+    contentKey?: string;
+    /** The change was asked for from the keyboard: no fade. */
+    still?: boolean;
   }
 
-  const { title, onClose, children, footer }: Props = $props();
+  const { title, onClose, children, footer, contentKey = '', still = false }: Props = $props();
+
+  // Opacity only, so reduced motion needs nothing different.
+  const arrive = (node: Element) =>
+    fade(node, { duration: still ? 0 : DURATION.press, easing: easeOut });
 
   let dialog = $state<HTMLElement | null>(null);
   /** Only a press that began on the scrim dismisses: releasing a text
@@ -103,7 +112,9 @@
     out:modalOut
   >
     <header>
-      <h2>{title}</h2>
+      {#key contentKey}
+        <h2 in:arrive>{title}</h2>
+      {/key}
       <button class="icon-btn" aria-label={t('common.close')} onclick={onClose}>
         <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
           <path
@@ -117,7 +128,11 @@
     </header>
 
     <div class="body">
-      {@render children()}
+      {#key contentKey}
+        <div class="content" in:arrive>
+          {@render children()}
+        </div>
+      {/key}
     </div>
 
     {#if footer}
@@ -170,6 +185,7 @@
 
   header .icon-btn {
     flex-shrink: 0;
+    margin-left: auto;
   }
 
   .body {

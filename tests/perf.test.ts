@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { markdownSupport } from '../src/lib/editor/markdownLang';
 import { blocksRendered, livePreview, renderedBlocks } from '../src/lib/editor/livePreview';
+import { pasteCells } from '../src/lib/editor/tableModel';
 
 /**
  * Guards the shape of the cost, not an absolute number.
@@ -159,4 +160,29 @@ describe('moving the caret', () => {
 
     expect(large).toBeLessThan(Math.max(small * 4 + 4, 10));
   });
+});
+
+describe('pasting many cells', () => {
+  /**
+   * A ratio of two fastest runs, not a time: load slows both alike. Eight times
+   * the rows costs about eight times as long when the table is read once, and
+   * about sixty-four times when it is read again for every cell.
+   */
+  it('grows with the rows pasted, not with their square', () => {
+    const source = '| a | b |\n| - | - |\n| 1 | 2 |';
+    const fastest = (rows: number, runs: number): number => {
+      const values = Array.from({ length: rows }, (_, i) => [`left ${i}`, `right ${i}`]);
+      let best = Infinity;
+      for (let i = 0; i < runs; i++) {
+        const started = performance.now();
+        pasteCells(source, 0, 1, 0, values);
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+
+    const small = fastest(150, 7);
+    const large = fastest(1200, 3);
+    expect(large).toBeLessThan(Math.max(small, 2) * 24);
+  }, 60_000);
 });

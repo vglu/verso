@@ -249,7 +249,15 @@ const en: Dict = {
   'fence.langTitle': 'Click to change the language',
   'table.cell': 'Table cell, row {row}, column {col}',
   'table.addColumn': 'Add column to the right',
-  'table.deleteColumn': 'Delete column'
+  'table.deleteColumn': 'Delete column',
+  'table.actions': 'Row and column actions (Shift+F10)',
+  'table.rowAbove': 'Insert row above',
+  'table.rowBelow': 'Insert row below',
+  'table.deleteRow': 'Delete row',
+  'table.alignLeft': 'Align left',
+  'table.alignCenter': 'Align center',
+  'table.alignRight': 'Align right',
+  'table.alignNone': 'No alignment'
 };
 
 const uk: Dict = {
@@ -496,7 +504,15 @@ const uk: Dict = {
   'fence.langTitle': 'Натисніть, щоб змінити мову',
   'table.cell': 'Комірка таблиці, рядок {row}, стовпець {col}',
   'table.addColumn': 'Додати стовпець праворуч',
-  'table.deleteColumn': 'Видалити стовпець'
+  'table.deleteColumn': 'Видалити стовпець',
+  'table.actions': 'Дії з рядком і стовпцем (Shift+F10)',
+  'table.rowAbove': 'Вставити рядок вище',
+  'table.rowBelow': 'Вставити рядок нижче',
+  'table.deleteRow': 'Видалити рядок',
+  'table.alignLeft': 'Вирівняти ліворуч',
+  'table.alignCenter': 'Вирівняти по центру',
+  'table.alignRight': 'Вирівняти праворуч',
+  'table.alignNone': 'Без вирівнювання'
 };
 
 const dicts: Record<'uk' | 'en', Dict> = { uk, en };

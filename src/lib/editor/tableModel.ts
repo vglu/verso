@@ -1,4 +1,4 @@
-import type { ChangeSpec } from '@codemirror/state';
+import { ChangeSet, Text, type ChangeSpec } from '@codemirror/state';
 import { isDelimiterRow, splitRow, type CellAlign } from './livePreview/table';
 
 /**
@@ -39,7 +39,8 @@ export interface Grid {
   width: number;
 }
 
-const PREFIX = /^[ \t]*(?:>[ \t]*)*/;
+/** The quote markers and indentation in front of a row. */
+export const PREFIX = /^[ \t]*(?:>[ \t]*)*/;
 
 /** Offsets of unescaped pipes; with `code`, those inside a code span are text. */
 function pipesOf(line: string, code: boolean): number[] {
@@ -170,7 +171,7 @@ export function toDisplayOffset(source: string, offset: number): number {
 }
 
 /** `inserted` as it must be written after `before` so no pipe splits the cell. */
-function escapePipes(before: string, inserted: string): string {
+export function escapePipes(before: string, inserted: string): string {
   let slashes = /\\*$/.exec(before)![0].length;
   let out = '';
   for (const ch of inserted) {
@@ -304,13 +305,18 @@ export function extendDelimiter(grid: Grid, col: number): ChangeSpec[] {
   return [{ from: grid.delimiter.to, insert: `${lead}${' --- |'.repeat(missing)}` }];
 }
 
-/** A new empty row after the last one, shaped like the one above it. */
-export function appendRow(grid: Grid, source: string): ChangeSpec {
-  const model = grid.rows.length > 1 ? grid.rows[grid.rows.length - 1]! : grid.delimiter;
+/**
+ * A new empty row that becomes row `at` (1 is the first body row), shaped like
+ * its neighbour.
+ */
+export function insertRow(grid: Grid, source: string, at: number): ChangeSpec {
+  // The row it follows, or the first body row when that is the header.
+  const near = grid.rows[Math.max(1, at - 1)];
+  const model = near ?? grid.delimiter;
   const body = source.slice(model.from - grid.from, model.to - grid.from);
 
   let row: string;
-  if (grid.rows.length > 1 && model.cells.length === grid.width) {
+  if (near && model.cells.length === grid.width) {
     // The pipes the grid itself split on: a lone backtick in a cell must not
     // hide the ones after it.
     const pipes = new Set(
@@ -326,7 +332,216 @@ export function appendRow(grid: Grid, source: string): ChangeSpec {
   }
 
   const prefix = model.prefix.replace(/[^>\s]/g, ' ');
-  return { from: Math.max(grid.delimiter.to, model.to), insert: `\n${prefix}${row}` };
+  const after = at > 1 ? grid.rows[Math.min(at, grid.rows.length) - 1]! : grid.delimiter;
+  return { from: after.to, insert: `\n${prefix}${row}` };
+}
+
+/** A new empty row after the last one. */
+export function appendRow(grid: Grid, source: string): ChangeSpec {
+  return insertRow(grid, source, grid.rows.length);
+}
+
+/** Take a body row out, line break and all. The header stays. */
+export function deleteRow(grid: Grid, row: number): ChangeSpec[] {
+  const line = grid.rows[row];
+  if (row < 1 || !line) return [];
+  return [{ from: line.from - line.prefix.length - 1, to: line.to }];
+}
+
+const MARKERS: Record<'left' | 'center' | 'right' | 'none', [string, string]> = {
+  left: [':', ''],
+  center: [':', ':'],
+  right: ['', ':'],
+  none: ['', '']
+};
+
+/**
+ * Set a column's alignment in the delimiter row, keeping the width it was
+ * written with. A column the delimiter does not reach has no alignment to set.
+ */
+export function setAlign(grid: Grid, source: string, col: number, align: CellAlign): ChangeSpec[] {
+  const cell = grid.delimiter.cells[col];
+  if (!cell || (grid.align[col] ?? null) === align) return [];
+  const before = source.slice(cell.from - grid.from, cell.to - grid.from);
+  const [lead, tail] = MARKERS[align ?? 'none'];
+  const dashes = Math.max(1, before.length - lead.length - tail.length);
+  return [difference(cell.from, before, `${lead}${'-'.repeat(dashes)}${tail}`)];
+}
+
+/**
+ * How many rows the table has that `html` consists of, or 0 when it is anything
+ * other than one table: prose that merely contains one is not a grid.
+ */
+function htmlTableRows(html: string): number {
+  if (!/<table[\s>]/i.test(html)) return 0;
+  // Parsed inert: nothing runs and nothing is fetched.
+  let node: Element = new DOMParser().parseFromString(html, 'text/html').body;
+  while (node.nodeName !== 'TABLE') {
+    // Wrappers are walked through; anything beside them is content of its own.
+    const parts = [...node.childNodes].filter((child) =>
+      child instanceof Element
+        ? !/^(?:STYLE|META|LINK|SCRIPT|TITLE|BR)$/.test(child.nodeName)
+        : child.nodeType === Node.TEXT_NODE && child.textContent!.trim() !== ''
+    );
+    const only = parts[0];
+    if (parts.length !== 1 || !(only instanceof Element)) return 0;
+    node = only;
+  }
+  return (node as HTMLTableElement).rows.length;
+}
+
+/**
+ * A field is quoted only when its closing quote ends it. Any other quote is
+ * text, so it neither disappears nor swallows the rows after it.
+ */
+const QUOTED_FIELD = /"([^"]*(?:""[^"]*)*)"(?=[\t\n]|$)/y;
+const PLAIN_FIELD = /[^\t\n]*/y;
+
+/** Tab-separated records as they were copied, empty lines included. */
+function readTsv(body: string): string[][] {
+  let row: string[] = [];
+  const rows = [row];
+  let at = 0;
+  for (;;) {
+    QUOTED_FIELD.lastIndex = at;
+    const quoted = QUOTED_FIELD.exec(body);
+    if (quoted) {
+      row.push(quoted[1]!.replace(/""/g, '"'));
+      at = QUOTED_FIELD.lastIndex;
+    } else {
+      PLAIN_FIELD.lastIndex = at;
+      row.push(PLAIN_FIELD.exec(body)![0]);
+      at = PLAIN_FIELD.lastIndex;
+    }
+    if (at >= body.length) return rows;
+    if (body[at] === '\n') rows.push((row = []));
+    at += 1;
+  }
+}
+
+/**
+ * What a clipboard holds, when it is more than the text of one cell: a pipe
+ * table, or the cells a spreadsheet copies. Null whenever that is in doubt,
+ * which pastes plain text into the one cell rather than over its neighbours.
+ *
+ * The evidence for a spreadsheet is an HTML flavour that is a table through and
+ * through, or tabs that divide every line alike with text at both ends.
+ */
+export function clipboardCells(text: string, html = ''): string[][] | null {
+  const lf = text.replace(/\r\n?/g, '\n');
+
+  const trimmed = lf.replace(/\n+$/, '');
+  if (trimmed.split('\n').every((line) => line.includes('|'))) {
+    const source = trimmed.trimStart();
+    const grid = readGrid(source, 0);
+    if (grid) {
+      return grid.rows.map((row) =>
+        row.cells.map((cell) => unescapeCell(source.slice(cell.from, cell.to)))
+      );
+    }
+  }
+
+  const tableRows = htmlTableRows(html);
+  if (!tableRows && !lf.includes('\t')) return null;
+  // Only the final line break goes: an empty line before it is an empty cell.
+  const rows = readTsv(lf.replace(/\n$/, '')).map((row) =>
+    row.map((value) => value.replace(/\s*\n\s*/g, ' ').trim())
+  );
+  const width = rows[0]!.length;
+  if (rows.length === 1 && width === 1) return null;
+  // More lines than the table has rows means a cell holds several of them.
+  if (rows.length <= tableRows) return rows;
+  const even = width > 1 && rows.every((row) => row.length === width && row[0] && row[width - 1]);
+  return even ? rows : null;
+}
+
+/** `values` written into one row's own text, from column `col` on. */
+function fillLine(text: string, columns: number, col: number, values: string[]): ChangeSet {
+  let line = Text.of([text]);
+  let total = ChangeSet.empty(line.length);
+  const apply = (spec: ChangeSpec): void => {
+    const changes = ChangeSet.of(spec, line.length);
+    line = changes.apply(line);
+    total = total.compose(changes);
+  };
+
+  values.forEach((value, c) => {
+    const row = readLine(line.toString(), 0, columns);
+    const at = col + c;
+    const cell = row.cells[at];
+    if (!cell) {
+      if (value) apply(fillCell(row, at, value));
+      return;
+    }
+    const current = line.sliceString(cell.from, cell.to);
+    if (unescapeCell(current) === value) return;
+    const after = line.sliceString(cell.to, cell.to + 1);
+    apply(editCell(row, at, cell.from, current, value, after).changes);
+  });
+  return total;
+}
+
+/**
+ * Fill the table from (`row`, `col`) with `values`, growing rows and columns as
+ * needed. Each step is the same targeted change typing would make; they are
+ * composed, so the whole paste is one change to the document. Each row is
+ * worked on by itself, so the table is not read again for every cell.
+ */
+export function pasteCells(
+  source: string,
+  from: number,
+  row: number,
+  col: number,
+  values: string[][]
+): ChangeSpec[] {
+  let doc = Text.of(source.split('\n'));
+  let total = ChangeSet.empty(doc.length);
+  const grid = (): Grid => readGrid(doc.toString(), 0)!;
+  const apply = (spec: ChangeSpec): void => {
+    const changes = ChangeSet.of(spec, doc.length);
+    doc = changes.apply(doc);
+    total = total.compose(changes);
+  };
+
+  const width = col + Math.max(...values.map((r) => r.length));
+  let now = grid();
+  while (now.rows[0]!.cells.length < width) {
+    const header = now.rows[0]!;
+    const next = header.cells.length;
+    if (next === now.width) apply(insertColumn(now, next - 1));
+    else apply([fillCell(header, next, ''), ...extendDelimiter(now, next)]);
+    now = grid();
+  }
+
+  const missing = row + values.length - now.rows.length;
+  if (missing > 0) {
+    // Every appended row takes the same shape, so one is read and repeated.
+    const added = appendRow(now, doc.toString()) as { from: number; insert: string };
+    apply({ from: added.from, insert: added.insert.repeat(missing) });
+    now = grid();
+  }
+
+  const filled: ChangeSpec[] = [];
+  values.forEach((value, r) => {
+    const target = now.rows[row + r]!;
+    const start = target.from - target.prefix.length;
+    const changes = fillLine(
+      doc.sliceString(start, target.to),
+      now.delimiter.cells.length,
+      col,
+      value
+    );
+    changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+      filled.push({ from: start + fromA, to: start + toA, insert: inserted });
+    });
+  });
+  apply(filled);
+
+  const out: ChangeSpec[] = [];
+  total.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    out.push({ from: from + fromA, to: from + toA, insert: inserted.toString() });
+  });
+  return out;
 }
 
 /** The smallest change that turns `before` into `after`. */

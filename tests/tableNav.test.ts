@@ -6,7 +6,6 @@ import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { markdownSupport } from '../src/lib/editor/markdownLang';
 import {
-  blankRowLike,
   cellStep,
   exitTable,
   nextTableCell,
@@ -109,14 +108,46 @@ describe('navigating a table changes not one byte', () => {
 });
 
 describe('a new row copies the shape of the one above it, verbatim', () => {
+  const grown = (doc: string): string => {
+    const view = viewOf(doc, doc.trimEnd().length - 1);
+    nextTableCell(view);
+    const out = view.state.doc.toString();
+    view.destroy();
+    return out.slice(doc.trimEnd().length + 1).split('\n')[0]!;
+  };
+
   it('keeps every pipe in the same column', () => {
-    expect(blankRowLike('| Ann   | Reviewer  | 2019  |')).toBe('|       |           |       |');
-    expect(blankRowLike('Ann | Reviewer | 2019')).toBe('    |          |     ');
-    expect(blankRowLike('  | 1 | 2 |')).toBe('  |   |   |');
+    expect(grown('| a | b | c |\n| - | - | - |\n| Ann   | Reviewer  | 2019  |\n')).toBe(
+      '|       |           |       |'
+    );
+    expect(grown('  | a | b |\n  | - | - |\n  | 1 | 2 |\n')).toBe('  |   |   |');
+  });
+
+  it('keeps the first column of a table without outer pipes', () => {
+    const doc = 'Ann | Reviewer | Year\n--- | --- | ---\nBo | Dev | 2019\n';
+    const row = grown(doc);
+    expect(row.split('|')).toHaveLength(5);
+    expect(row.startsWith('|')).toBe(true);
+    expect(row.endsWith('|')).toBe(true);
+  });
+
+  it('writes a whole row after a single backtick', () => {
+    expect(grown('| a | b |\n| - | - |\n| ` | 2 |\n')).toBe('|   |   |');
+  });
+
+  it('walks past a single backtick cell by cell', () => {
+    const doc = '| a | b |\n| - | - |\n| ` | 2 |\n';
+    const view = viewOf(doc, doc.indexOf('`'));
+    nextTableCell(view);
+    const { from, to } = view.state.selection.main;
+    expect(view.state.doc.sliceString(from, to)).toBe('2');
+    view.destroy();
   });
 
   it('leaves a pipe inside inline code alone', () => {
-    expect(blankRowLike('|Cy|`code | with a pipe`|2024|')).toBe('|  |                    |    |');
+    expect(grown('|a|b|c|\n|-|-|-|\n|Cy|`code | with a pipe`|2024|\n')).toBe(
+      '|  |                    |    |'
+    );
   });
 
   it('appends a row when Tab is pressed in the last cell', () => {
@@ -175,5 +206,41 @@ describe('leaving the table', () => {
     const view = viewOf('just prose\n', 3);
     expect(exitTable(view)).toBe(false);
     view.destroy();
+  });
+});
+
+describe('a table inside a blockquote', () => {
+  const doc = '> | a | b |\n> | - | - |\n> | 1 | 2 |\n';
+  const selected = (view: EditorView): string => {
+    const { from, to } = view.state.selection.main;
+    return view.state.doc.sliceString(from, to);
+  };
+
+  it('is walked by Tab, quoted twice over too', () => {
+    for (const source of [doc, doc.replace(/^> /gm, '> > ')]) {
+      const view = viewOf(source, source.indexOf('a'));
+      for (const next of ['b', '1', '2']) {
+        expect(nextTableCell(view)).toBe(true);
+        expect(selected(view)).toBe(next);
+      }
+      expect(prevTableCell(view)).toBe(true);
+      expect(selected(view)).toBe('1');
+      expect(view.state.doc.toString()).toBe(source);
+      view.destroy();
+    }
+  });
+
+  it('grows a quoted row past the last cell', () => {
+    const view = viewOf(doc, doc.indexOf('2'));
+    nextTableCell(view);
+    expect(view.state.doc.toString()).toBe(`${doc.slice(0, -1)}\n> |   |   |\n`);
+    view.destroy();
+  });
+
+  it('ends where the quote does', () => {
+    const source = `${doc}| x | y |\n| - | - |\n`;
+    const region = tableRegionAt(stateOf(source), 2)!;
+    expect(region.rows).toHaveLength(2);
+    expect(region.to).toBe(doc.length - 1);
   });
 });

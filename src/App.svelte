@@ -122,6 +122,15 @@
   /** Closing tabs and leaving: the questions and their order. */
   const closing = createCloseFlow({ window: () => getCurrentWindow(), changed: bump });
 
+  /** Whether the last answer was keyed: the next question then just appears. */
+  let keyedAnswer = $state(false);
+
+  /** A click with no pointer behind it has `detail` 0. */
+  function answer(event: MouseEvent, reply: () => unknown): void {
+    keyedAnswer = event.detail === 0;
+    void reply();
+  }
+
   // ---- export ----
 
   /**
@@ -224,12 +233,15 @@
     });
   }
 
-  /** Jump to a heading and remember where the reader came from. */
-  function revealHeading(pos: number): void {
+  /**
+   * Jump to a heading and remember where the reader came from. `flash` marks
+   * it, for a jump made with the pointer.
+   */
+  function revealHeading(pos: number, flash = false): void {
     const handle = activeTab ? tabs.handleOf(activeTab.id) : null;
     if (!handle) return;
     pushJump(handle.view);
-    handle.revealPos(pos);
+    handle.revealPos(pos, flash);
   }
 
   /** Give the keyboard back to the document after an overlay closes. */
@@ -746,14 +758,21 @@
 
 {#if closing.question}
   {@const tab = tabs.tabs.find((x) => x.uid === closing.question?.uid)}
-  <Modal title={t('save.prompt', { name: tab?.fileName ?? '' })} onClose={closing.cancel}>
+  <Modal
+    title={t('save.prompt', { name: tab?.fileName ?? '' })}
+    onClose={closing.cancel}
+    contentKey={closing.question.uid}
+    still={keyedAnswer}
+  >
     <!-- The title asks the question; the body states what is at stake. -->
     <p class="prompt">{t('save.body')}</p>
 
     {#snippet footer()}
       <button class="btn" onclick={closing.cancel}>{t('save.cancel')}</button>
-      <button class="btn discard" onclick={closing.discard}>{t('save.dontSave')}</button>
-      <button class="btn btn-primary" data-autofocus onclick={() => void closing.save()}>
+      <button class="btn discard" onclick={(e) => answer(e, closing.discard)}>
+        {t('save.dontSave')}
+      </button>
+      <button class="btn btn-primary" data-autofocus onclick={(e) => answer(e, closing.save)}>
         {t('save.save')}
       </button>
     {/snippet}

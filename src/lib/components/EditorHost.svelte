@@ -3,6 +3,8 @@
   import { workspace } from '../stores/workspace.svelte';
   import { settings } from '../stores/settings.svelte';
   import { createEditor } from '../editor/createEditor';
+  import ContextMenu from './ContextMenu.svelte';
+  import type { TableMenuRequest } from '../editor/livePreview/tableWidget';
   import { createOutlineSync } from '../editor/outlineSync';
 
   interface Props {
@@ -60,6 +62,9 @@
     workspace.viewportFrom = handle.getViewportStart();
   }
 
+  /** The row and column menu of a table cell, while it is asked for. */
+  let tableMenu = $state.raw<TableMenuRequest | null>(null);
+
   /** Svelte action: the editor's lifetime is tied to its host element. */
   function mountEditor(node: HTMLElement, uid: string) {
     const find = () => tabs.tabs.find((t) => t.uid === uid);
@@ -91,7 +96,8 @@
       onStructureChange: () => scheduleOutlineUpdate(currentId()),
       onViewportChange: () => updateActiveOutlineOnly(currentId()),
       onLinkClick: (href) => onLinkClick(href, find()?.dirPath ?? ''),
-      keymapHooks: { onFind, onSave, onToggleSource, onGoToHeading }
+      keymapHooks: { onFind, onSave, onToggleSource, onGoToHeading },
+      onTableMenu: (request) => (tableMenu = request)
     });
 
     const tabId = tab.id;
@@ -182,6 +188,16 @@
     ></div>
   {/if}
 {/each}
+
+{#if tableMenu}
+  <ContextMenu
+    x={tableMenu.x}
+    y={tableMenu.y}
+    items={tableMenu.items}
+    instant={tableMenu.instant}
+    onClose={() => (tableMenu = null)}
+  />
+{/if}
 
 <style>
   .host {

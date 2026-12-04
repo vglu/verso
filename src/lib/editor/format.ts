@@ -1,7 +1,6 @@
 import { EditorSelection, type ChangeSpec, type EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { selectionInTable } from './livePreview';
-import { blankRowLike } from './tableNav';
 
 /**
  * Editing commands behind the toolbar and its shortcuts.
@@ -153,7 +152,8 @@ export function insertTable(view: EditorView, columns = 3, rows = 2): boolean {
   // Dashes as wide as the names, and empty rows with the pipes in the same
   // columns: an inserted table should already look like one in the source.
   const divider = `| ${names.map((n) => '-'.repeat(n.length)).join(' | ')} |`;
-  const body = Array.from({ length: rows }, () => blankRowLike(header)).join('\n');
+  const blank = `|${names.map((n) => `${' '.repeat(n.length + 2)}|`).join('')}`;
+  const body = Array.from({ length: rows }, () => blank).join('\n');
 
   const text = `${before}${header}\n${divider}\n${body}\n${after}`;
   // The first header name is selected: it is the first thing anyone renames,

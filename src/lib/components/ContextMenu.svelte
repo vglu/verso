@@ -141,7 +141,10 @@
   onclick={onClose}
   oncontextmenu={(e) => {
     e.preventDefault();
-    onClose();
+    // A pointer dismisses: a right click, or Ctrl+click on macOS. The
+    // keyboard's own menu key sends this event too, to the menu it has just
+    // opened, with neither.
+    if (e.button === 2 || e.ctrlKey) onClose();
   }}
 >
   <div

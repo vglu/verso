@@ -44,6 +44,9 @@ let katexLoader: Promise<typeof import('katex')> | null = null;
 let mermaidLoader: Promise<typeof import('mermaid')> | null = null;
 let mermaidCounter = 0;
 
+/** Diagrams already drawn once: coming back to one must not animate again. */
+const drawnOnce = new Set<string>();
+
 /** Rendered height per diagram source, keyed by the text that produced it. */
 const measuredHeights = new Map<string, number>();
 
@@ -131,7 +134,7 @@ export class MathWidget extends WidgetType {
  * drawing exists. A repaint for a new theme therefore never shows the source
  * in between.
  */
-function drawDiagram(host: HTMLElement, view: EditorView, source: string): void {
+function drawDiagram(host: HTMLElement, view: EditorView, source: string, announce: boolean): void {
   mermaidCounter += 1;
   const id = `verso-mermaid-${mermaidCounter}`;
   // Two quick theme switches: only the latest drawing may land.
@@ -147,7 +150,14 @@ function drawDiagram(host: HTMLElement, view: EditorView, source: string): void 
       const node = doc.documentElement;
       if (node.nodeName.toLowerCase() !== 'svg') throw new Error('not an svg');
       node.querySelectorAll('script').forEach((s) => s.remove());
-      host.replaceChildren(document.importNode(node, true));
+      const drawing = document.importNode(node, true) as unknown as SVGElement;
+      if (announce && !drawnOnce.has(source)) {
+        drawing.classList.add('md-first-paint');
+        // Off again: an element moved in the page would replay it.
+        drawing.addEventListener('animationend', () => drawing.classList.remove('md-first-paint'));
+      }
+      drawnOnce.add(source);
+      host.replaceChildren(drawing);
 
       // Remember what it actually came out as, so the next estimate is a
       // measurement rather than a guess — and remasure now so the first
@@ -216,7 +226,8 @@ export class MermaidWidget extends WidgetType {
     placeholder.textContent = this.source;
     host.appendChild(placeholder);
 
-    drawDiagram(host, view, this.source);
+    // Not the preview under open source: it is redrawn while the reader types.
+    drawDiagram(host, view, this.source, this.from >= 0);
     return host;
   }
 
@@ -226,7 +237,7 @@ export class MermaidWidget extends WidgetType {
     const clickable = Number(dom.dataset.from) >= 0;
     if (dom.dataset.source !== this.source || clickable !== this.from >= 0) return false;
     dom.dataset.from = String(this.from);
-    drawDiagram(dom, view, this.source);
+    drawDiagram(dom, view, this.source, false);
     return true;
   }
 
