@@ -162,8 +162,11 @@ export function themeVariables(): Record<string, string | boolean> {
     const color = read(token);
     if (color) out[name] = flatten(color, surface);
   }
-  const text = typeof out.textColor === 'string' ? out.textColor : '#000000';
-  return Object.assign(out, sectionVariables(read, surface, text));
+  // With no text colour to read there is no theme to follow.
+  if (typeof out.textColor === 'string') {
+    Object.assign(out, sectionVariables(read, surface, out.textColor));
+  }
+  return out;
 }
 
 /**
