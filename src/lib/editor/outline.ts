@@ -1,6 +1,8 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
+import type { SyntaxNode } from '@lezer/common';
 import { frontmatterRange, isInFrontmatter } from './frontmatter';
+import { headingLevel } from './markdownRead';
 
 export interface OutlineItem {
   level: number;
@@ -22,15 +24,12 @@ export function extractOutline(state: EditorState): OutlineItem[] {
   syntaxTree(state).iterate({
     enter: (node) => {
       if (isInFrontmatter(matter, node.from, node.to)) return false;
-      const atx = /^ATXHeading([1-6])$/.exec(node.name);
-      const setext = /^SetextHeading([12])$/.exec(node.name);
-      const match = atx ?? setext;
-      if (!match) return;
+      const level = headingLevel(node.name);
+      if (level === null) return;
 
-      const raw = state.doc.sliceString(node.from, node.to);
       items.push({
-        level: Number(match[1]),
-        text: cleanHeadingText(raw),
+        level,
+        text: headingText(state, node.node),
         from: node.from
       });
       return false;
@@ -40,24 +39,38 @@ export function extractOutline(state: EditorState): OutlineItem[] {
   return items;
 }
 
-/** Strip the syntax so the panel shows what the reader sees. */
-export function cleanHeadingText(raw: string): string {
-  return (
-    raw
-      .split('\n')[0]!
-      // leading #s and trailing closing #s
-      .replace(/^\s{0,3}#{1,6}\s*/, '')
-      .replace(/\s+#+\s*$/, '')
-      // inline emphasis, code and link syntax
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .replace(/__([^_]+)__/g, '$1')
-      .replace(/\*([^*]+)\*/g, '$1')
-      .replace(/_([^_]+)_/g, '$1')
-      .replace(/~~([^~]+)~~/g, '$1')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .trim()
-  );
+/** Nodes that are Markdown rather than words. */
+const SYNTAX = new Set(['HeaderMark', 'EmphasisMark', 'CodeMark', 'StrikethroughMark', 'LinkMark']);
+/** Of a link or a picture, only the label is read. */
+const LINK_PARTS = new Set(['URL', 'LinkTitle', 'LinkLabel']);
+
+/**
+ * What the reader sees of a heading: its first line without the syntax.
+ *
+ * Which characters are syntax is the parser's knowledge. Guessing it again
+ * with patterns ate the underscores out of `max_batch_size`.
+ */
+function headingText(state: EditorState, heading: SyntaxNode): string {
+  const end = Math.min(heading.to, state.doc.lineAt(heading.from).to);
+  let out = '';
+  let at = heading.from;
+
+  const walk = (parent: SyntaxNode): void => {
+    for (let node = parent.firstChild; node && node.from < end; node = node.nextSibling) {
+      const linkPart =
+        LINK_PARTS.has(node.name) && (parent.name === 'Link' || parent.name === 'Image');
+      if (SYNTAX.has(node.name) || linkPart) {
+        out += state.doc.sliceString(at, node.from);
+        at = node.to;
+      } else {
+        walk(node);
+      }
+    }
+  };
+
+  walk(heading);
+  if (at < end) out += state.doc.sliceString(at, end);
+  return out.trim();
 }
 
 /** The last heading at or above the given position — the "current section". */

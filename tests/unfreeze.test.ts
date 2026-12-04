@@ -41,12 +41,13 @@ function blockIsRendered(view: EditorView): boolean {
   return false;
 }
 
-const doc = 'text\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nmore\n';
+// A formula: a block that still opens into source (a table never does, ADR-003).
+const doc = 'text\n\n$$\nx^2\n$$\n\nmore\n';
 
 describe('starting to edit', () => {
   it('leaves the document rendered until the user acts', () => {
     const view = viewOf(doc);
-    view.dispatch({ selection: EditorSelection.cursor(doc.indexOf('| a') + 2) });
+    view.dispatch({ selection: EditorSelection.cursor(doc.indexOf('x^2') + 1) });
     expect(blockIsRendered(view)).toBe(true);
     view.destroy();
   });
@@ -54,7 +55,7 @@ describe('starting to edit', () => {
   it('repaints on the very transaction that starts editing', () => {
     const view = viewOf(doc);
     // Caret first, then the effect — the order a click produces.
-    view.dispatch({ selection: EditorSelection.cursor(doc.indexOf('| a') + 2) });
+    view.dispatch({ selection: EditorSelection.cursor(doc.indexOf('x^2') + 1) });
     view.dispatch({ effects: setEditing.of(true) });
 
     expect(blockIsRendered(view)).toBe(false);
@@ -64,7 +65,7 @@ describe('starting to edit', () => {
   it('repaints when both arrive together', () => {
     const view = viewOf(doc);
     view.dispatch({
-      selection: EditorSelection.cursor(doc.indexOf('| a') + 2),
+      selection: EditorSelection.cursor(doc.indexOf('x^2') + 1),
       effects: setEditing.of(true)
     });
 
@@ -75,7 +76,7 @@ describe('starting to edit', () => {
   it('freezes again when the document loses focus', () => {
     const view = viewOf(doc);
     view.dispatch({
-      selection: EditorSelection.cursor(doc.indexOf('| a') + 2),
+      selection: EditorSelection.cursor(doc.indexOf('x^2') + 1),
       effects: setEditing.of(true)
     });
     view.dispatch({ effects: setEditing.of(false) });

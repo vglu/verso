@@ -64,18 +64,25 @@ Verso/
 │  │  │  ├─ events.ts          # типизированные listen-обёртки
 │  │  │  └─ types.ts           # DTO-типы = зеркало Rust-структур (см. IPC-CONTRACT.md)
 │  │  ├─ stores/
-│  │  │  ├─ tabs.svelte.ts     # TabsStore: открытие/закрытие/активная, dirty
+│  │  │  ├─ tabs.svelte.ts     # TabsStore: список открытых, панели, редакторы вкладок
+│  │  │  ├─ documentLifecycle.ts # документ: unread → loaded → edited → saving → closed;
+│  │  │  │                     #   единственное место, где пишутся его флаги
+│  │  │  ├─ closeFlow.svelte.ts # вопросы при закрытии вкладки, набора вкладок и выходе
 │  │  │  ├─ settings.svelte.ts # SettingsStore + применение темы
 │  │  │  ├─ workspace.svelte.ts# sidebar state, tree root, outline
 │  │  │  └─ i18n.ts            # словарь ru/en, t()
 │  │  ├─ editor/
 │  │  │  ├─ createEditor.ts    # сборка EditorState/EditorView, фасад EditorHandle
 │  │  │  ├─ markdownLang.ts    # lezer markdown + GFM + lazy code langs
+│  │  │  ├─ markdownRead.ts    # общие факты структуры: уровень заголовка, части ссылки
+│  │  │  ├─ references.ts      # переход по ссылке и путь картинки от папки документа
 │  │  │  ├─ livePreview/       # ядро магии — см. EDITOR-CORE.md
 │  │  │  ├─ outline.ts         # заголовки из syntax tree → OutlineItem[]
 │  │  │  ├─ search.ts          # обёртка @codemirror/search + кастомная панель
-│  │  │  ├─ keymap.ts          # вся карта хоткеев
+│  │  │  ├─ keymap.ts          # привязки редактора (клавиши — из ui/keys.ts)
 │  │  │  └─ cmTheme.ts         # CM-тема на CSS-токенах (без литеральных цветов)
+│  │  ├─ ui/
+│  │  │  └─ keys.ts            # все хоткеи приложения одной таблицей
 │  │  └─ components/
 │  │     ├─ TabBar.svelte
 │  │     ├─ Sidebar.svelte     # контейнер: переключатель Files/Outline + resize

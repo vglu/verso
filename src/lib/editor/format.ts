@@ -1,5 +1,6 @@
 import { EditorSelection, type ChangeSpec, type EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { selectionInTable } from './livePreview';
 import { blankRowLike } from './tableNav';
 
 /**
@@ -9,6 +10,9 @@ import { blankRowLike } from './tableNav';
  * because the source is what the file holds. Nothing here goes through a
  * document model, so nothing can rewrite parts of the file the user did not
  * touch.
+ *
+ * The block commands do nothing with the selection in a rendered table: a row
+ * holds one line of inline text, and anything else would break the table.
  */
 
 /** Lines the selection covers, inclusive. */
@@ -59,6 +63,7 @@ function applyToLines(
 
 /** `#` … `######`, or back to a paragraph when the level already matches. */
 export function setHeading(view: EditorView, level: 1 | 2 | 3 | 4 | 5 | 6): boolean {
+  if (selectionInTable(view.state)) return false;
   const current = HEADING.exec(view.state.doc.lineAt(view.state.selection.main.head).text);
   const alreadyThisLevel = current?.[2]?.length === level;
 
@@ -72,6 +77,7 @@ export function setHeading(view: EditorView, level: 1 | 2 | 3 | 4 | 5 | 6): bool
 export type ListKind = 'bullet' | 'ordered' | 'task';
 
 export function toggleList(view: EditorView, kind: ListKind): boolean {
+  if (selectionInTable(view.state)) return false;
   const lines = selectedLines(view.state);
   const matcher = kind === 'bullet' ? BULLET : kind === 'ordered' ? ORDERED : TASK;
   // Turning a list off only when every line is already that kind keeps a mixed
@@ -90,6 +96,7 @@ export function toggleList(view: EditorView, kind: ListKind): boolean {
 }
 
 export function toggleQuote(view: EditorView): boolean {
+  if (selectionInTable(view.state)) return false;
   const lines = selectedLines(view.state);
   const allQuoted = lines.every((l) => QUOTE.test(l.text));
   return applyToLines(view, (text) => (allQuoted ? text.replace(QUOTE, '$1') : `> ${text}`));
@@ -138,6 +145,7 @@ function blockPadding(state: EditorState, from: number): { before: string; after
 
 /** A fresh table, already aligned, with the first column name selected. */
 export function insertTable(view: EditorView, columns = 3, rows = 2): boolean {
+  if (selectionInTable(view.state)) return false;
   const { before, after } = blockPadding(view.state, view.state.selection.main.from);
 
   const names = Array.from({ length: columns }, (_, i) => `Column ${i + 1}`);
@@ -158,6 +166,7 @@ export function insertTable(view: EditorView, columns = 3, rows = 2): boolean {
 }
 
 export function insertCodeBlock(view: EditorView, language = ''): boolean {
+  if (selectionInTable(view.state)) return false;
   const range = view.state.selection.main;
   const selected = view.state.doc.sliceString(range.from, range.to);
   const { before, after } = blockPadding(view.state, range.from);
@@ -172,12 +181,14 @@ export function insertCodeBlock(view: EditorView, language = ''): boolean {
 }
 
 export function insertRule(view: EditorView): boolean {
+  if (selectionInTable(view.state)) return false;
   const { before, after } = blockPadding(view.state, view.state.selection.main.from);
   const text = `${before}---\n${after}`;
   return insertTemplate(view, () => ({ text, caret: text.length }));
 }
 
 export function insertMath(view: EditorView): boolean {
+  if (selectionInTable(view.state)) return false;
   const { before, after } = blockPadding(view.state, view.state.selection.main.from);
   return insertTemplate(view, (selected) => {
     const text = `${before}$$\n${selected}\n$$${after}`;
@@ -186,6 +197,7 @@ export function insertMath(view: EditorView): boolean {
 }
 
 export function insertDiagram(view: EditorView): boolean {
+  if (selectionInTable(view.state)) return false;
   const { before, after } = blockPadding(view.state, view.state.selection.main.from);
   const body = 'graph TD\n  A[Start] --> B[Finish]';
   const text = `${before}\`\`\`mermaid\n${body}\n\`\`\`${after}`;

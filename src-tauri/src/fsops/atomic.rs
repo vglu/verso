@@ -123,6 +123,19 @@ pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> AppResult<()> 
     atomic_write(path, &json)
 }
 
+/// `read_json` for a file this application will write again: a damaged one is
+/// copied aside first, or the next save would replace it with defaults and
+/// whatever it held would be gone.
+pub fn read_json_keeping_damaged<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let value = read_json(path);
+    if value.is_none() && path.exists() {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".corrupt");
+        let _ = fs::copy(path, PathBuf::from(aside));
+    }
+    value
+}
+
 /// Read and deserialize JSON; `None` when the file is absent or corrupt,
 /// so a damaged config never blocks startup.
 ///
@@ -149,6 +162,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("verso-test-{tag}-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_damaged_config_is_kept_aside() {
+        let dir = tmpdir("damaged");
+        let file = dir.join("settings.json");
+        fs::write(&file, b"{ not json").unwrap();
+
+        assert!(read_json_keeping_damaged::<serde_json::Value>(&file).is_none());
+        assert_eq!(fs::read(dir.join("settings.json.corrupt")).unwrap(), b"{ not json");
     }
 
     #[test]

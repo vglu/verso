@@ -2,6 +2,7 @@
   import { workspace } from '../stores/workspace.svelte';
   import type { OutlineItem } from '../editor/outline';
   import { tip } from '../ui/tooltip';
+  import { t } from '../stores/i18n';
 
   interface Props {
     onRevealHeading: (pos: number) => void;
@@ -44,15 +45,17 @@
   heading is on screen the crumbs would repeat what the eye can already see,
   and a bar that is always there is a bar nobody reads.
 -->
-{#if trail.length > 0}
-  <div class="crumbs" aria-label="Location">
+<!-- The strip keeps its height for any document with headings: appearing
+     mid-scroll, it pushed the text down under the reader's eyes. -->
+{#if workspace.outline.length > 0}
+  <nav class="crumbs" class:empty={trail.length === 0} aria-label={t('sidebar.outline')}>
     {#each trail as item, i (item.from)}
       {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
       <button class="crumb" onclick={() => onRevealHeading(item.from)} use:tip={item.text}>
         {item.text}
       </button>
     {/each}
-  </div>
+  </nav>
 {/if}
 
 <style>
@@ -94,6 +97,10 @@
   /* The section you are actually in reads a shade stronger than its parents. */
   .crumb:last-child {
     color: var(--fg-muted);
+  }
+
+  .crumbs.empty {
+    border-bottom-color: transparent;
   }
 
   .sep {

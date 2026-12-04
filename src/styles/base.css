@@ -83,6 +83,13 @@ html.resizing * {
   user-select: none !important;
 }
 
+/* A tab in flight owns the pointer, the way a divider does. */
+html.tab-dragging,
+html.tab-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 /* — Scrollbars: thin and quiet — */
 * {
   scrollbar-width: thin;
@@ -189,7 +196,7 @@ html.resizing * {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .btn-primary:active {
@@ -236,8 +243,10 @@ html.resizing * {
  * first, and rare enough that a little presentation is worth it. Delays stay
  * short — anything longer reads as the app being slow to start.
  */
+/* `backwards`, not `both`: once arrived, an element goes back to its own
+   styles instead of being held at full opacity. */
 .stagger > * {
-  animation: fade-in var(--t-med) var(--ease-out) both;
+  animation: fade-in var(--t-med) var(--ease-out) backwards;
 }
 
 .stagger > *:nth-child(1) {
@@ -285,11 +294,16 @@ html.resizing * {
   opacity: 0;
   /* Scaled from the trigger, not from the middle of a tooltip that had to be
      nudged away from the window's edge. */
-  transform: scale(0.96);
+  transform: scale(var(--enter-scale));
   transform-origin: var(--tip-origin-x, 50%) top;
   transition:
     opacity var(--t-fast) var(--ease-out),
     transform var(--t-fast) var(--ease-out);
+}
+
+/* `display: flex` above would otherwise keep a hidden tooltip in the tree. */
+.tooltip[hidden] {
+  display: none;
 }
 
 .tooltip[data-placement='top'] {

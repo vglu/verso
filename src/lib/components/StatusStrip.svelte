@@ -1,17 +1,19 @@
 <script lang="ts">
   import { tabs } from '../stores/tabs.svelte';
   import { settings } from '../stores/settings.svelte';
-  import { t } from '../stores/i18n';
+  import { t, tn } from '../stores/i18n';
   import { DEFAULT_ZOOM, zoomLabel } from '../ui/zoom';
   import { languageLabel } from '../editor/language';
   import { tip } from '../ui/tooltip';
+  import { shortcutOf } from '../ui/keys';
 
   interface Props {
     /** Bumped by the parent whenever the document or cursor changes. */
     revision: number;
+    onToggleReader: () => void;
   }
 
-  const { revision }: Props = $props();
+  const { revision, onToggleReader }: Props = $props();
 
   const info = $derived.by(() => {
     void revision; // recompute on every edit / cursor move
@@ -44,12 +46,18 @@
 
 {#if info}
   <div class="strip">
-    <span class="path" use:tip={info.path}>{info.path}</span>
+    <span class="path" use:tip={info.path}><bdi dir="ltr">{info.path}</bdi></span>
 
     <span class="spacer"></span>
 
     {#if info.reader}
-      <span class="badge accent">{t('status.reader')}</span>
+      <button
+        class="badge accent"
+        onclick={onToggleReader}
+        use:tip={{ text: t('status.reader'), shortcut: shortcutOf('toggleReader') }}
+      >
+        {t('status.reader')}
+      </button>
     {/if}
     {#if info.readonly}
       <span class="badge">{t('status.readonly')}</span>
@@ -57,8 +65,8 @@
     {#if info.plainBlocks}
       <span class="badge" use:tip={t('status.plainBlocksHint')}>{t('status.plainBlocks')}</span>
     {/if}
-    <span>{info.words} {t('status.words')}</span>
-    <span>{info.chars} {t('status.chars')}</span>
+    <span class="extra">{tn('status.words', info.words)}</span>
+    <span class="extra">{tn('status.chars', info.chars)}</span>
     <span>{t('status.line')} {info.line}, {t('status.col')} {info.col}</span>
     <!-- Only when it is not 100%: a reader who has not zoomed does not need
          to be told they have not zoomed, and one who has needs to know why
@@ -68,7 +76,7 @@
         {zoomLabel(settings.value.zoom)}
       </button>
     {/if}
-    <span>{info.language}</span>
+    <span class="extra">{info.language}</span>
     <span>{info.encoding}</span>
     <span use:tip={info.mixedEol ? t('status.mixedEolHint') : undefined}>
       {info.eol}{info.mixedEol ? ` ${t('status.mixed')}` : ''}
@@ -80,7 +88,8 @@
   .zoom {
     color: var(--fg-muted);
     font: inherit;
-    padding: 0 4px;
+    min-height: 22px;
+    padding: 0 6px;
     border-radius: var(--radius-s);
     transition:
       background-color var(--t-fast) var(--ease),
@@ -111,9 +120,27 @@
     font-size: 11.5px;
     user-select: none;
     white-space: nowrap;
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+    /* So the rules below measure the strip, not the window. */
+    container-type: inline-size;
+  }
+
+  .strip > :global(*) {
+    flex-shrink: 0;
+  }
+
+  /* On a narrow column the counts go first: encoding and line ends are what a
+     save depends on. */
+  @container (max-width: 640px) {
+    .extra {
+      display: none;
+    }
   }
 
   .path {
+    min-width: 0;
+    flex-shrink: 1 !important;
     overflow: hidden;
     text-overflow: ellipsis;
     direction: rtl;
@@ -130,6 +157,11 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-s);
     color: var(--warning);
+  }
+
+  button.badge {
+    font: inherit;
+    line-height: inherit;
   }
 
   .badge.accent {

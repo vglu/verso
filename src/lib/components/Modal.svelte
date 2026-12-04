@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { modalIn, modalOut, scrimIn, scrimOut } from '../ui/motion';
+  import { t } from '../stores/i18n';
 
   interface Props {
     title: string;
@@ -12,6 +13,9 @@
   const { title, onClose, children, footer }: Props = $props();
 
   let dialog = $state<HTMLElement | null>(null);
+  /** Only a press that began on the scrim dismisses: releasing a text
+      selection outside the panel must not. */
+  let pressedScrim = false;
 
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
@@ -58,9 +62,18 @@
     }
   }
 
-  /** Focus the dialog on mount so Escape and Tab behave immediately. */
-  function autofocus(node: HTMLElement): void {
-    node.focus();
+  /**
+   * Focus the dialog on mount — or the button it marks as the answer — and give
+   * the keyboard back where it was when the dialog goes.
+   */
+  function autofocus(node: HTMLElement) {
+    const before = document.activeElement as HTMLElement | null;
+    (node.querySelector<HTMLElement>('[data-autofocus]') ?? node).focus();
+    return {
+      destroy(): void {
+        if (before?.isConnected) before.focus();
+      }
+    };
   }
 </script>
 
@@ -69,7 +82,14 @@
 <!-- Click-outside is a pointer convenience; keyboard users close with Escape,
      handled by the window listener above. -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="scrim" role="presentation" onclick={onClose} in:scrimIn out:scrimOut>
+<div
+  class="scrim"
+  role="presentation"
+  onpointerdown={(e) => (pressedScrim = e.target === e.currentTarget)}
+  onclick={() => pressedScrim && onClose()}
+  in:scrimIn
+  out:scrimOut
+>
   <div
     class="modal"
     role="dialog"
@@ -84,7 +104,7 @@
   >
     <header>
       <h2>{title}</h2>
-      <button class="icon-btn" aria-label="Close" onclick={onClose}>
+      <button class="icon-btn" aria-label={t('common.close')} onclick={onClose}>
         <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
           <path
             d="M3.5 3.5l7 7M10.5 3.5l-7 7"
@@ -144,6 +164,12 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--fg-ui);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  header .icon-btn {
+    flex-shrink: 0;
   }
 
   .body {

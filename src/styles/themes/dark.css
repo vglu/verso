@@ -1,6 +1,8 @@
 /* Dark theme — overrides token values only. */
 
 [data-theme='dark'] {
+  color-scheme: dark;
+
   /* — Surfaces — */
   --bg: #1e2126;
   --bg-app: #191c20;
@@ -13,13 +15,14 @@
   /* — Text — */
   --fg: #d6dae0;
   --fg-ui: #c3c8cf;
-  --fg-muted: #8d949d;
-  --fg-faint: #6b727b;
+  --fg-muted: #a0a7b0;
+  --fg-faint: #868d96;
 
   /* — Accent — */
   --accent: #6f96e8;
   --accent-hover: #85a7f0;
   --accent-soft: rgba(111, 150, 232, 0.16);
+  --on-accent: #12161d;
 
   /* — Utility — */
   --border: rgba(255, 255, 255, 0.1);

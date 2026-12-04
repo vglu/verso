@@ -38,7 +38,9 @@ describe('the exported page', () => {
     expect(html).toContain('blockquote');
   });
 
-  it('asks the network for nothing', async () => {
+  // The first test to load Mermaid pays for it, and on a busy machine that
+  // alone is longer than the default limit.
+  it('asks the network for nothing', { timeout: 30_000 }, async () => {
     const html = await buildStandaloneHtml(
       stateOf('# Hello\n\n$x^2$\n\n```mermaid\ngraph TD;\nA-->B;\n```\n'),
       options

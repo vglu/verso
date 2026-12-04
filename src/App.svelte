@@ -18,33 +18,26 @@
   import Modal from './lib/components/Modal.svelte';
   import SettingsModal from './lib/components/SettingsModal.svelte';
   import AboutModal from './lib/components/AboutModal.svelte';
+  import SplitDivider from './lib/components/SplitDivider.svelte';
 
   import { tabs } from './lib/stores/tabs.svelte';
+  import { followFileDrag } from './lib/ui/fileDrag';
   import { workspace } from './lib/stores/workspace.svelte';
   import { settings } from './lib/stores/settings.svelte';
-  import { flushSession, restoreSession, scheduleSessionSave } from './lib/stores/session';
+  import { restoreSession, scheduleSessionSave } from './lib/stores/session';
+  import { createCloseFlow } from './lib/stores/closeFlow.svelte';
   import { t } from './lib/stores/i18n';
-  import {
-    draftDelete,
-    draftGet,
-    draftsList,
-    getStartupFiles,
-    openExternal
-  } from './lib/ipc/commands';
+  import { draftDelete, draftsList, getStartupFiles, openExternal } from './lib/ipc/commands';
   import { onFsChanged, onMenuAction, onOpenFile } from './lib/ipc/events';
   import { pickFile, pickFolder } from './lib/ipc/dialogs';
   import type { DraftInfo, MenuActionId } from './lib/ipc/types';
   // Imported outright: the module is in the first chunk either way (several
   // modules here import it statically), so loading it again on demand only
   // bought an await on the path a reader takes to open a linked document.
-  import {
-    baseName,
-    decodeUrlPath,
-    isRemoteUrl,
-    joinPath,
-    stripUrlSuffix
-  } from './lib/editor/pathUtil';
+  import { baseName } from './lib/editor/pathUtil';
+  import { followReference, headingSlug } from './lib/editor/references';
   import { pushJump } from './lib/editor/history';
+  import { windowCommand, type WindowCommand } from './lib/ui/keys';
   import { isMarkdownFile } from './lib/editor/language';
   import { exportToHtml, printDocument, type ExportRequest } from './lib/export';
   import { formatDocument } from './lib/format';
@@ -57,46 +50,7 @@
   let showSettings = $state(false);
   let showAbout = $state(false);
   let showPalette = $state(false);
-  let splitResizing = $state(false);
-
-  /**
-   * Drag the divider between the panes.
-   *
-   * The ratio is worked out against the content area rather than the window:
-   * the sidebar and the outline panel are outside it, and measuring against
-   * the window would make the divider drift away from the pointer by exactly
-   * their width.
-   */
-  function startSplitResize(event: PointerEvent): void {
-    if (splitResizing) return;
-    const area = (event.currentTarget as HTMLElement).parentElement;
-    if (!area) return;
-
-    splitResizing = true;
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    document.documentElement.classList.add('resizing');
-
-    const move = (e: PointerEvent): void => {
-      const box = area.getBoundingClientRect();
-      workspace.setSplitRatio((e.clientX - box.left) / box.width);
-    };
-    const stop = (): void => {
-      splitResizing = false;
-      document.documentElement.classList.remove('resizing');
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-    };
-
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-  }
   let pendingRecovery = $state<DraftInfo[]>([]);
-  let closeRequest = $state<{
-    index: number;
-    quitting: boolean;
-    /** Part of a "close others" sweep: ask about the next one afterwards. */
-    sweeping?: boolean;
-  } | null>(null);
   let narrow = $state(false);
   /**
    * Restoring a session is asynchronous. Until it settles we render nothing
@@ -104,9 +58,6 @@
    * with tabs a moment later reads as the app changing its mind.
    */
   let booted = $state(false);
-  /** Set once we are on the way out, so the close handler stops intervening. */
-  let quitting = false;
-
   const activeTab = $derived(tabs.active);
   const activeIsMarkdown = $derived(isMarkdownFile(activeTab?.fileName ?? 'untitled.md'));
 
@@ -115,8 +66,10 @@
   // that editing a theme repaints the application as you save it — which is
   // the difference between writing a theme and guessing at one.
   $effect(() => {
-    const extras = [workspace.treeRoot, settings.value.themeFile].filter((p): p is string =>
-      Boolean(p)
+    // Expanded sub-folders too: the watcher does not look inside folders.
+    const expanded = Object.keys(workspace.expanded).filter((dir) => workspace.expanded[dir]);
+    const extras = [workspace.treeRoot, settings.value.themeFile, ...expanded].filter(
+      (p): p is string => Boolean(p)
     );
     tabs.setWatchExtras(extras);
   });
@@ -149,12 +102,12 @@
   async function chooseFolder(): Promise<void> {
     const picked = await pickFolder(workspace.treeRoot);
     if (!picked) return;
-    await workspace.setRoot(picked);
+    await workspace.setRoot(picked, { pinned: true });
     workspace.sidebarVisible = true;
     bump();
   }
 
-  // ---- saving / closing ----
+  // ---- saving ----
 
   async function save(): Promise<void> {
     await tabs.save();
@@ -166,112 +119,8 @@
     bump();
   }
 
-  /**
-   * Close a set of tabs, asking about each one that has unsaved changes.
-   *
-   * Tracked by id rather than index: closing one tab renumbers the rest, and
-   * an index taken before the first close points at a different document by
-   * the time the reader answers the second question.
-   */
-  let sweepIds = $state<string[]>([]);
-
-  function closeTabs(ids: string[]): void {
-    const indexes = ids
-      .map((id) => tabs.tabs.findIndex((tab) => tab.id === id))
-      .filter((index) => index >= 0);
-
-    const dirty = tabs.closeMany(indexes);
-    sweepIds = dirty.map((index) => tabs.tabs[index]?.id).filter((id): id is string => Boolean(id));
-
-    bump();
-    askAboutNextSweep();
-  }
-
-  function askAboutNextSweep(): void {
-    while (sweepIds.length > 0) {
-      const id = sweepIds[0]!;
-      sweepIds = sweepIds.slice(1);
-      const index = tabs.tabs.findIndex((tab) => tab.id === id);
-      if (index >= 0) {
-        closeRequest = { index, quitting: false, sweeping: true };
-        return;
-      }
-    }
-  }
-
-  function requestClose(index: number): void {
-    const tab = tabs.tabs[index];
-    if (!tab) return;
-    if (tab.dirty) {
-      closeRequest = { index, quitting: false };
-      return;
-    }
-    tabs.close(index);
-    bump();
-  }
-
-  async function confirmSaveAndClose(): Promise<void> {
-    const request = closeRequest;
-    if (!request) return;
-    const saved = await tabs.save(request.index);
-    if (!saved) return; // conflict or error: keep the tab open, banner explains
-    // When quitting, the tab does not need removing — the window is going away.
-    if (!request.quitting) tabs.close(request.index);
-    finishClose(request);
-  }
-
-  function discardAndClose(): void {
-    const request = closeRequest;
-    if (!request) return;
-    tabs.close(request.index, { discardDraft: true });
-    finishClose(request);
-  }
-
-  function finishClose(request: { index: number; quitting: boolean; sweeping?: boolean }): void {
-    closeRequest = null;
-    bump();
-
-    if (request.sweeping) {
-      askAboutNextSweep();
-      return;
-    }
-    if (!request.quitting) return;
-
-    // Quitting asks about every unsaved document, not just the first one.
-    const nextDirty = tabs.tabs.findIndex((tab) => tab.dirty);
-    if (nextDirty >= 0) {
-      closeRequest = { index: nextDirty, quitting: true };
-      return;
-    }
-    void quitNow();
-  }
-
-  /**
-   * Persist everything, then close for real.
-   *
-   * The close handler always cancels the OS request so drafts and the session
-   * are written first, which means this function is the only way out — if it
-   * failed silently the window would refuse to close, so every step is
-   * guarded and there is a fallback path.
-   */
-  async function quitNow(): Promise<void> {
-    quitting = true;
-    try {
-      await tabs.flushDrafts();
-      await settings.flush();
-      await flushSession();
-    } catch (error) {
-      console.error('failed to persist state before closing', error);
-    }
-
-    const window = getCurrentWindow();
-    try {
-      await window.destroy();
-    } catch (error) {
-      console.error('destroy failed, falling back to close', error);
-      await window.close().catch(() => undefined);
-    }
-  }
+  /** Closing tabs and leaving: the questions and their order. */
+  const closing = createCloseFlow({ window: () => getCurrentWindow(), changed: bump });
 
   // ---- export ----
 
@@ -291,7 +140,13 @@
       state: handle.view.state,
       name: tab.fileName.replace(/\.[^.]+$/, ''),
       dir: tab.dirPath,
-      pageWidth: settings.value.editorMaxWidth
+      pageWidth: settings.value.editorMaxWidth,
+      onIncomplete: ({ images, diagrams }) => {
+        tabs.lastError = t('export.incomplete', {
+          images: String(images),
+          diagrams: String(diagrams)
+        });
+      }
     };
   }
 
@@ -306,6 +161,12 @@
   }
 
   /**
+   * Something worth saying that is nobody's fault. Kept apart from
+   * `tabs.lastError`, which is drawn and announced as a warning.
+   */
+  let notice = $state<string | null>(null);
+
+  /**
    * Format the open document, if anything knows how.
    *
    * One undoable edit, and nothing at all when there is no formatter for this
@@ -317,6 +178,12 @@
     const tab = activeTab;
     const handle = tab ? tabs.handleOf(tab.id) : null;
     if (!tab || !handle) return;
+    notice = null;
+
+    if (handle.isReadOnly()) {
+      notice = t('format.readonly');
+      return;
+    }
 
     // The document may have moved on while a plugin was thinking, and
     // replacing text that is no longer there would undo whatever was typed
@@ -324,7 +191,7 @@
     const before = handle.getContent();
     const result = await formatDocument(before, tab.fileName);
     if (!result) {
-      tabs.lastError = t('format.none');
+      notice = t('format.none');
       return;
     }
     if (handle.getContent() !== before) return;
@@ -345,15 +212,16 @@
 
   // ---- links ----
 
-  async function handleLink(href: string): Promise<void> {
-    if (isRemoteUrl(href)) {
-      await openExternal(href).catch((e) => console.warn('open external failed', e));
-      return;
-    }
-    // A relative link to another document opens as a tab.
-    const dir = activeTab?.dirPath ?? '';
-    const target = joinPath(dir, decodeUrlPath(stripUrlSuffix(href)));
-    await openPath(target);
+  /** A link clicked in a document, read from that document's folder. */
+  function handleLink(href: string, fromDir: string): void {
+    void followReference(href, fromDir, {
+      external: openExternal,
+      document: openPath,
+      anchor: (slug) => {
+        const heading = workspace.outline.find((item) => headingSlug(item.text) === slug);
+        if (heading) revealHeading(heading.from);
+      }
+    });
   }
 
   /** Jump to a heading and remember where the reader came from. */
@@ -419,29 +287,9 @@
   // ---- recovery ----
 
   async function restoreDraft(info: DraftInfo): Promise<void> {
+    // The offer is withdrawn only once the text is actually on screen.
+    if (!(await tabs.restoreDraft(info))) return;
     pendingRecovery = pendingRecovery.filter((d) => d.docId !== info.docId);
-
-    // A draft with no path was a document that had never been saved. It is
-    // the one with nowhere else to survive, so it comes back as itself —
-    // same id, so it keeps its own draft rather than orphaning it.
-    if (!info.path) {
-      const draft = await draftGet(info.docId).catch(() => null);
-      if (!draft) return;
-      const id = tabs.openUntitled('', info.docId, draft.content);
-      const tab = tabs.tabs.find((t) => t.id === id);
-      if (tab) tab.dirty = true;
-      bump();
-      return;
-    }
-
-    await openPath(info.path);
-    const index = tabs.indexOfPath(info.path);
-    const tab = tabs.tabs[index];
-    const draft = await draftGet(info.docId).catch(() => null);
-    if (!tab || !draft) return;
-    tab.content = draft.content;
-    tab.dirty = true;
-    tabs.handleOf(tab.id)?.setContent(draft.content);
     bump();
   }
 
@@ -453,6 +301,8 @@
   // ---- menu / keyboard ----
 
   function runAction(id: MenuActionId): void {
+    // A question is on screen; the menu must not act behind it.
+    if (closing.question && id !== 'quit') return;
     switch (id) {
       case 'newFile':
         newFile();
@@ -470,7 +320,7 @@
         void saveAs();
         break;
       case 'closeTab':
-        if (tabs.activeIndex >= 0) requestClose(tabs.activeIndex);
+        if (tabs.activeIndex >= 0) closing.close(tabs.activeIndex);
         break;
       case 'settings':
         showSettings = true;
@@ -537,6 +387,10 @@
       case 'about':
         showAbout = true;
         break;
+      case 'quit':
+        // Through the window, so that unsaved documents are asked about.
+        void getCurrentWindow().close();
+        break;
     }
   }
 
@@ -554,66 +408,30 @@
     // Someone nearer the event already dealt with it — the editor's own
     // keymap, a modal, the search panel. Acting again would fire twice.
     if (event.defaultPrevented) return;
+    // Shortcuts act on what is behind a dialog, which nobody can see.
+    if (closing.question || showSettings || showAbout || showPalette) return;
     // Ctrl+A in the filter field must select the field's text, not switch tabs.
-    if (typingElsewhere(event.target)) return;
+    // The document is editable ground too, but the keys with no menu item
+    // behind them — reading mode, zoom, switching tabs — have to work there.
+    const inDocument = Boolean((event.target as HTMLElement | null)?.closest?.('.cm-content'));
+    if (!inDocument && typingElsewhere(event.target)) return;
 
-    const mod = event.ctrlKey || event.metaKey;
-    if (!mod) return;
+    // Which keys the window listens for, and where it stands back for the
+    // menu, is one table: see ui/keys.ts.
+    const command = windowCommand(event, inDocument);
+    if (!command) return;
+    event.preventDefault();
 
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      tabs.activateNext(event.shiftKey ? -1 : 1);
-      return;
-    }
-    if (event.key === '\\') {
-      event.preventDefault();
-      // Files on the left, outline on the right, two documents side by
-      // side — one key each, no mode switch.
-      if (event.altKey) tabs.toggleSplit();
-      else if (event.shiftKey) workspace.toggleOutline();
-      else workspace.toggleSidebar();
-      bump();
-      return;
-    }
-    // Source on the left, the page on the right. Alt because Ctrl+P is the
-    // heading palette in every editor that has one, and will be here too.
-    if (event.altKey && event.key.toLowerCase() === 'p') {
-      event.preventDefault();
-      runAction('toggleSourceAndPreview');
-      return;
-    }
-    // Ctrl+E is Reading Mode. Ctrl+Shift+E is Export (native menu); leave it.
-    if (event.key.toLowerCase() === 'e' && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      toggleReader();
-      return;
-    }
-    // Zoom, as everywhere else: the whole window, not only the text. The font
-    // size and the text width stay in the settings, where they belong — they
-    // are how a document is set, not how big the screen is being asked to be.
-    if (event.key === '=' || event.key === '+') {
-      event.preventDefault();
-      settings.stepZoom(1);
-      return;
-    }
-    if (event.key === '-') {
-      event.preventDefault();
-      settings.stepZoom(-1);
-      return;
-    }
-    if (event.key === '0') {
-      event.preventDefault();
-      settings.stepZoom(null);
-      return;
-    }
-    if (/^[1-9]$/.test(event.key)) {
-      event.preventDefault();
-      const n = Number(event.key);
+    if (command === 'nextTab') tabs.activateNext(1);
+    else if (command === 'previousTab') tabs.activateNext(-1);
+    else if (isTabNumber(command)) {
+      const n = Number(command.slice('tab'.length));
       tabs.activate(n === 9 ? tabs.tabs.length - 1 : n - 1);
-      return;
-    }
-    // Ctrl+O/S/W are owned by the native menu; nothing to do here.
+    } else runAction(command);
   }
+
+  const isTabNumber = (command: string): command is Extract<WindowCommand, `tab${string}`> =>
+    /^tab[1-9]$/.test(command);
 
   /**
    * Ctrl and the wheel, the way every other program does it.
@@ -647,7 +465,7 @@
 
   function onResize(): void {
     narrow = window.innerWidth < 900;
-    workspace.overlayMode = narrow;
+    workspace.setOverlayMode(narrow);
   }
 
   // ---- lifecycle ----
@@ -663,6 +481,14 @@
     unlisteners.push(() => window.removeEventListener('wheel', onWheel));
 
     void (async () => {
+      // Listening comes first: a document handed over while the session is
+      // still being restored must not fall between the two.
+      unlisteners.push(
+        await onOpenFile(async ({ paths }) => {
+          for (const path of paths) await openPath(path);
+        })
+      );
+
       // The document someone double-clicked is what they are waiting for, so
       // it opens first and the session fills in behind it. Restoring first
       // meant reading every file of the last session — a dozen of them —
@@ -695,12 +521,6 @@
       await tabs.syncWatchList();
 
       unlisteners.push(
-        await onOpenFile(async ({ paths }) => {
-          for (const path of paths) await openPath(path);
-        })
-      );
-
-      unlisteners.push(
         await onFsChanged(async ({ path, kind }) => {
           // The theme file is watched too: save it in your editor and the
           // application repaints.
@@ -719,31 +539,17 @@
       unlisteners.push(await onMenuAction(({ id }) => runAction(id)));
 
       unlisteners.push(
-        await getCurrentWebview().onDragDropEvent(async (event) => {
-          if (event.payload.type !== 'drop') return;
-          for (const path of event.payload.paths) {
+        await getCurrentWebview().onDragDropEvent(
+          followFileDrag(
             // Anything textual: Markdown renders, the rest opens as itself.
-            // The reader dropped it on the window — refusing it silently is
-            // the one response that explains nothing.
-            if (OPENABLE.test(path)) await openPath(path);
-          }
-        })
+            (path) => OPENABLE.test(path),
+            openPath
+          )
+        )
       );
 
       unlisteners.push(
-        await getCurrentWindow().onCloseRequested(async (event) => {
-          if (quitting) return; // already shutting down — let the close through
-
-          const dirtyIndex = tabs.tabs.findIndex((tab) => tab.dirty);
-          if (dirtyIndex >= 0) {
-            event.preventDefault();
-            closeRequest = { index: dirtyIndex, quitting: true };
-            return;
-          }
-
-          event.preventDefault();
-          await quitNow();
-        })
+        await getCurrentWindow().onCloseRequested((event) => closing.windowCloseRequested(event))
       );
     })();
 
@@ -774,7 +580,7 @@
     <!-- One strip across the window while there is one pane; split, each
          pane carries its own (see EditorPane). -->
     {#if !tabs.split}
-      <TabBar pane={0} onCloseTab={requestClose} onCloseTabs={closeTabs} />
+      <TabBar pane={0} onCloseTab={closing.close} onCloseTabs={closing.closeMany} />
     {/if}
 
     <!-- Bold, headings and tables mean nothing in a JSON file, and neither
@@ -794,60 +600,89 @@
       <Breadcrumbs onRevealHeading={revealHeading} />
     {/if}
 
-    {#each pendingRecovery as draft (draft.docId)}
-      <Banner
-        tone="info"
-        message={`${t('recovery.title')}: ${draft.path ? baseName(draft.path) : t('recovery.untitled')}`}
-        actions={[
-          { label: t('recovery.restore'), primary: true, onClick: () => void restoreDraft(draft) },
-          { label: t('recovery.discard'), onClick: () => discardDraft(draft) }
-        ]}
-      />
-    {/each}
+    <!-- One scrolling stack: a dozen recovered drafts must not push the
+         document and the status strip off the window. -->
+    <div class="banners">
+      {#each pendingRecovery as draft (draft.docId)}
+        <Banner
+          tone="info"
+          message={`${t('recovery.title')}: ${draft.path ? baseName(draft.path) : t('recovery.untitled')}`}
+          actions={[
+            {
+              label: t('recovery.restore'),
+              primary: true,
+              onClick: () => void restoreDraft(draft)
+            },
+            { label: t('recovery.discard'), onClick: () => discardDraft(draft) }
+          ]}
+        />
+      {/each}
 
-    {#if activeTab?.recovered}
-      <Banner
-        tone="info"
-        message={t('recovery.inTab', {
-          time: new Date(activeTab.recovered.savedAtMs).toLocaleString()
-        })}
-        actions={[
-          {
-            label: t('recovery.keep'),
-            primary: true,
-            onClick: () => tabs.acceptRecovered(tabs.activeIndex)
-          },
-          {
-            label: t('recovery.useDisk'),
-            onClick: () => tabs.discardRecovered(tabs.activeIndex)
-          }
-        ]}
-      />
-    {/if}
+      {#if activeTab?.recovered}
+        <Banner
+          animate={false}
+          tone="info"
+          message={t('recovery.inTab', {
+            time: new Date(activeTab.recovered.savedAtMs).toLocaleString()
+          })}
+          actions={[
+            {
+              label: t('recovery.keep'),
+              primary: true,
+              onClick: () => tabs.acceptRecovered(tabs.activeIndex)
+            },
+            {
+              label: t('recovery.useDisk'),
+              onClick: () => tabs.discardRecovered(tabs.activeIndex)
+            }
+          ]}
+        />
+      {/if}
 
-    {#if activeTab && activeTab.external === 'modified'}
-      <Banner
-        message={t('conflict.changed')}
-        actions={[
-          {
-            label: t('conflict.reload'),
-            primary: true,
-            onClick: () => void tabs.reloadFromDisk(tabs.activeIndex)
-          },
-          { label: t('conflict.keepMine'), onClick: () => void tabs.keepMine(tabs.activeIndex) }
-        ]}
-      />
-    {:else if activeTab && activeTab.external === 'removed'}
-      <Banner
-        message={t('conflict.deleted')}
-        actions={[{ label: t('save.save'), primary: true, onClick: () => void saveAs() }]}
-        onDismiss={() => tabs.keepMine(tabs.activeIndex)}
-      />
-    {/if}
+      {#if activeTab?.loadError}
+        <Banner
+          animate={false}
+          message={t('conflict.unreadable')}
+          actions={[
+            {
+              label: t('conflict.retry'),
+              primary: true,
+              onClick: () => tabs.retryLoad(tabs.activeIndex)
+            }
+          ]}
+        />
+      {/if}
 
-    {#if tabs.lastError}
-      <Banner message={tabs.lastError} onDismiss={() => (tabs.lastError = null)} />
-    {/if}
+      {#if activeTab && activeTab.external === 'modified'}
+        <Banner
+          animate={false}
+          message={t('conflict.changed')}
+          actions={[
+            {
+              label: t('conflict.reload'),
+              primary: true,
+              onClick: () => void tabs.reloadFromDisk(tabs.activeIndex)
+            },
+            { label: t('conflict.keepMine'), onClick: () => void tabs.keepMine(tabs.activeIndex) }
+          ]}
+        />
+      {:else if activeTab && activeTab.external === 'removed'}
+        <Banner
+          animate={false}
+          message={t('conflict.deleted')}
+          actions={[{ label: t('save.save'), primary: true, onClick: () => void saveAs() }]}
+          onDismiss={() => tabs.keepMine(tabs.activeIndex)}
+        />
+      {/if}
+
+      {#if notice}
+        <Banner tone="info" message={notice} onDismiss={() => (notice = null)} />
+      {/if}
+
+      {#if tabs.lastError}
+        <Banner message={tabs.lastError} onDismiss={() => (tabs.lastError = null)} />
+      {/if}
+    </div>
 
     <div
       class="app-content"
@@ -858,9 +693,9 @@
         <EditorPane
           pane={id}
           {booted}
-          onCloseTab={requestClose}
-          onCloseTabs={closeTabs}
-          onLinkClick={(href) => void handleLink(href)}
+          onCloseTab={closing.close}
+          onCloseTabs={closing.closeMany}
+          onLinkClick={handleLink}
           onFind={focusSearch}
           onSave={() => void save()}
           onToggleSource={toggleSourceMode}
@@ -876,20 +711,13 @@
       {@render pane(0)}
 
       {#if tabs.split}
-        <div
-          class="split-divider"
-          class:active={splitResizing}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('view.split')}
-          onpointerdown={startSplitResize}
-        ></div>
+        <SplitDivider />
         {@render pane(1)}
       {/if}
     </div>
 
     {#if settings.value.showStatusStrip}
-      <StatusStrip {revision} />
+      <StatusStrip {revision} onToggleReader={toggleReader} />
     {/if}
   </div>
 
@@ -916,19 +744,16 @@
   />
 {/if}
 
-{#if closeRequest}
-  {@const tab = tabs.tabs[closeRequest.index]}
-  <Modal
-    title={t('save.prompt', { name: tab?.fileName ?? '' })}
-    onClose={() => (closeRequest = null)}
-  >
+{#if closing.question}
+  {@const tab = tabs.tabs.find((x) => x.uid === closing.question?.uid)}
+  <Modal title={t('save.prompt', { name: tab?.fileName ?? '' })} onClose={closing.cancel}>
     <!-- The title asks the question; the body states what is at stake. -->
     <p class="prompt">{t('save.body')}</p>
 
     {#snippet footer()}
-      <button class="btn" onclick={() => (closeRequest = null)}>{t('save.cancel')}</button>
-      <button class="btn" onclick={discardAndClose}>{t('save.dontSave')}</button>
-      <button class="btn btn-primary" onclick={() => void confirmSaveAndClose()}>
+      <button class="btn" onclick={closing.cancel}>{t('save.cancel')}</button>
+      <button class="btn discard" onclick={closing.discard}>{t('save.dontSave')}</button>
+      <button class="btn btn-primary" data-autofocus onclick={() => void closing.save()}>
         {t('save.save')}
       </button>
     {/snippet}
@@ -938,6 +763,17 @@
 <style>
   .app-shell {
     position: relative;
+  }
+
+  .banners {
+    flex-shrink: 0;
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+
+  /* Throwing work away should not look like backing out. */
+  .discard {
+    color: var(--danger);
   }
 
   .prompt {
@@ -950,26 +786,5 @@
      The row itself is in base.css — a single pane needs it just as much. */
   .app-content.split > :global(.pane:first-of-type) {
     flex: 0 0 calc(var(--split-ratio) * 100%);
-  }
-
-  .split-divider {
-    flex: 0 0 6px;
-    margin: 0 -2px;
-    z-index: 6;
-    cursor: col-resize;
-    background: var(--border);
-    background-clip: content-box;
-    border-inline: 2px solid transparent;
-    transition: background-color var(--t-fast) var(--ease);
-  }
-
-  .split-divider.active {
-    background: var(--accent-soft);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .split-divider:hover {
-      background: var(--accent-soft);
-    }
   }
 </style>

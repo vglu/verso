@@ -83,6 +83,10 @@ function ensureHost(): HTMLDivElement {
 function place(node: HTMLElement): void {
   if (!host) return;
   const rect = node.getBoundingClientRect();
+  // Measure from the corner: left where the last one stood, a tooltip near the
+  // right edge squeezes the next into a narrow column.
+  host.style.left = '0px';
+  host.style.top = '0px';
   const width = host.offsetWidth;
   const height = host.offsetHeight;
 

@@ -28,6 +28,8 @@ export interface DraftQueueOptions {
   write: (id: string, path: string, baseMtimeMs: number, content: string) => Promise<void>;
   /** Read at fire time: the setting can change while a write is queued. */
   delay: () => number;
+  /** A draft that cannot be written is a safety net that is not there. */
+  onError?: (error: unknown) => void;
 }
 
 export interface DraftQueue {
@@ -48,6 +50,7 @@ export function createDraftQueue(options: DraftQueueOptions): DraftQueue {
       await options.write(id, doc.path ?? '', doc.baseMtimeMs ?? 0, doc.content);
     } catch (error) {
       console.warn('draft save failed', error);
+      options.onError?.(error);
     }
   };
 

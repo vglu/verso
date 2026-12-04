@@ -1,6 +1,7 @@
 <script lang="ts">
   import { workspace } from '../stores/workspace.svelte';
   import { t } from '../stores/i18n';
+  import { tabs } from '../stores/tabs.svelte';
   import { filterHeadings, splitByRanges } from '../editor/headingMatch';
   import { tip } from '../ui/tooltip';
 
@@ -21,6 +22,22 @@
    */
   const shown = $derived(filterHeadings(workspace.outline, filter));
 
+  // A filter belongs to the document it was typed for.
+  let filterFor: string | undefined;
+  $effect(() => {
+    const uid = tabs.active?.uid;
+    if (uid === filterFor) return;
+    filterFor = uid;
+    filter = '';
+  });
+
+  function resizeByKey(event: KeyboardEvent): void {
+    const step = event.key === 'ArrowLeft' ? 16 : event.key === 'ArrowRight' ? -16 : 0;
+    if (!step) return;
+    event.preventDefault();
+    workspace.setOutlineWidth(workspace.outlineWidth + step);
+  }
+
   /** Drag from the panel's left edge, so the handle grows the panel leftwards. */
   function startResize(event: PointerEvent): void {
     // A second finger arriving mid-drag would otherwise take over and teleport
@@ -40,10 +57,12 @@
       document.documentElement.classList.remove('resizing');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
     };
 
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
   }
 
   /**
@@ -80,18 +99,23 @@
   style="width: {workspace.outlineWidth}px"
   aria-label={t('sidebar.outline')}
 >
+  <!-- A focusable separator is the ARIA pattern for a splitter. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="resizer"
     class:active={resizing}
     role="separator"
+    tabindex="0"
     aria-orientation="vertical"
-    aria-label="Resize outline"
+    aria-valuenow={workspace.outlineWidth}
+    aria-label={t('common.resize')}
     onpointerdown={startResize}
+    onkeydown={resizeByKey}
   ></div>
 
   <div class="head">{t('sidebar.outline')}</div>
 
-  {#if workspace.outline.length > 3}
+  {#if workspace.outline.length > 3 || filter}
     <!-- Only worth the room once the list is long enough to need it. -->
     <input
       class="filter"
@@ -105,6 +129,9 @@
         if (e.key === 'Escape' && filter) {
           e.stopPropagation();
           filter = '';
+        } else if (e.key === 'Enter' && shown[0]) {
+          e.preventDefault();
+          onRevealHeading(shown[0].item.from);
         }
       }}
     />
@@ -141,6 +168,7 @@
   .outline {
     position: relative;
     flex-shrink: 0;
+    max-width: 30vw;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -149,6 +177,7 @@
   }
 
   .outline.overlay {
+    max-width: 80vw;
     position: absolute;
     top: 0;
     bottom: 0;
@@ -192,6 +221,8 @@
   }
 
   .body {
+    /* Rows measure their offset from here, for scrolling into view. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -251,6 +282,11 @@
     .item:hover {
       background: var(--bg-hover);
       color: var(--fg-ui);
+    }
+
+    .item.active:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
     }
 
     .resizer:hover {

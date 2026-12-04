@@ -15,13 +15,14 @@
   import PreviewPane from './PreviewPane.svelte';
   import { tabs, type PaneId } from '../stores/tabs.svelte';
   import { settings } from '../stores/settings.svelte';
+  import { dropTarget } from '../stores/dropTarget.svelte';
 
   interface Props {
     pane: PaneId;
     booted: boolean;
     onCloseTab: (index: number) => void;
     onCloseTabs: (ids: string[]) => void;
-    onLinkClick: (href: string) => void;
+    onLinkClick: (href: string, fromDir: string) => void;
     onFind: () => void;
     onSave: () => void;
     onToggleSource: () => void;
@@ -54,36 +55,22 @@
   function claimFocus(): void {
     tabs.focusPane(pane);
   }
-
-  function onDragOver(event: DragEvent): void {
-    if (!event.dataTransfer?.types.includes('application/x-verso-tab')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-  }
-
-  function onDrop(event: DragEvent): void {
-    const id = event.dataTransfer?.getData('application/x-verso-tab');
-    if (!id) return;
-    event.preventDefault();
-    const index = tabs.tabs.findIndex((tab) => tab.id === id);
-    if (index >= 0) tabs.moveToPane(index, pane);
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="pane"
   class:focused={tabs.split && tabs.focusedPane === pane}
+  class:droptarget={dropTarget.pane === pane}
+  data-pane={pane}
   onpointerdown={claimFocus}
-  ondragover={onDragOver}
-  ondrop={onDrop}
 >
   {#if tabs.split && tabs.previewPane !== pane}
     <TabBar {pane} {onCloseTab} {onCloseTabs} />
   {/if}
 
   {#if tabs.previewPane === pane}
-    <PreviewPane />
+    <PreviewPane {onLinkClick} />
   {:else}
     <div class="pane-body">
       <EditorHost
@@ -141,6 +128,19 @@
     background: var(--accent);
     opacity: 0.55;
     z-index: 3;
+    pointer-events: none;
+  }
+
+  /* Where what is being dragged would land. Over the content, so that a
+     document filling the pane cannot hide it. */
+  .pane.droptarget::after {
+    content: '';
+    position: absolute;
+    inset: var(--sp-1);
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-m);
+    background: var(--accent-soft);
+    z-index: 20;
     pointer-events: none;
   }
 </style>

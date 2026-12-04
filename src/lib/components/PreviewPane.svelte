@@ -19,8 +19,15 @@
   import { shadowCss, SHADOW_BODY_CLASS } from '../export/shadowCss';
   import { renderDocumentHtml } from '../export/renderHtml';
   import { mathRenderer, renderDiagrams } from '../export/standalone';
-  import { resolveImageSrc } from '../editor/livePreview/widgets';
+  import { resolveImageSrc } from '../editor/references';
   import { t } from '../stores/i18n';
+  import { THEME_CHANGED_EVENT } from '../editor/livePreview/richWidgets';
+
+  interface Props {
+    onLinkClick: (href: string, fromDir: string) => void;
+  }
+
+  const { onLinkClick }: Props = $props();
 
   /** How long after the last keystroke the page is rebuilt. */
   const SETTLE_MS = 250;
@@ -29,6 +36,8 @@
   let shadow: ShadowRoot | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let generation = 0;
+  /** The folder of the document the page was last built from. */
+  let pageDir = '';
 
   const SHADOW_CSS = shadowCss(EXPORT_CSS);
 
@@ -40,7 +49,38 @@
     host = node;
     shadow = node.attachShadow({ mode: 'open' });
     shadow.innerHTML = `<style>${SHADOW_CSS}</style><div class="${SHADOW_BODY_CLASS}"><div class="page"></div></div>`;
+    shadow.addEventListener('click', followLink);
+    // A middle click would navigate just the same.
+    shadow.addEventListener('auxclick', (event) => event.preventDefault());
   }
+
+  /**
+   * The page's links are real anchors, and following one here would replace
+   * the application with whatever it points at.
+   */
+  function followLink(event: Event): void {
+    const link = (event.target as Element | null)?.closest('a[href]');
+    if (!link) return;
+    event.preventDefault();
+
+    const href = link.getAttribute('href') ?? '';
+    if (href.startsWith('#')) {
+      // A footnote or heading on this page.
+      shadow?.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ block: 'start' });
+      return;
+    }
+    // From the document the page on screen was made of, which may not be the
+    // one that is active by now.
+    if (href) onLinkClick(href, pageDir);
+  }
+
+  // Diagrams carry their colours inside them, so a new theme redraws the page.
+  // The old one stays up until the new one is ready.
+  $effect(() => {
+    const repaint = (): void => void rebuild();
+    window.addEventListener(THEME_CHANGED_EVENT, repaint);
+    return () => window.removeEventListener(THEME_CHANGED_EVENT, repaint);
+  });
 
   $effect(() => {
     void shown?.id;
@@ -55,6 +95,17 @@
   });
 
   async function rebuild(): Promise<void> {
+    try {
+      await build();
+    } catch (error) {
+      // Say so, rather than leave the previous document under the new name.
+      tabs.lastError = String(error);
+      const page = shadow?.querySelector('.page');
+      if (page) page.textContent = '';
+    }
+  }
+
+  async function build(): Promise<void> {
     const page = shadow?.querySelector('.page');
     if (!page) return;
 
@@ -76,6 +127,7 @@
       diagram: (_source, index) => diagrams[index] ?? null,
       image: (url) => resolveImageSrc(url, tab.dirPath)
     });
+    pageDir = tab.dirPath;
     syncScroll();
   }
 

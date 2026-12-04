@@ -19,6 +19,7 @@ import { foldKeymap } from '@codemirror/language';
 import { cancelJump, jumpBack, jumpForward, jumpHistoryKeeper, pushJump } from './history';
 import { toggleSectionAt } from './folding';
 import { exitTable, nextTableCell, prevTableCell } from './tableNav';
+import { keyOf } from '../ui/keys';
 
 /**
  * Editor-level shortcuts. Application-level ones (open, save, close tab) live
@@ -128,22 +129,21 @@ export function editorKeymap(hooks: KeymapHooks = {}): Extension {
     jumpHistoryKeeper,
     Prec.high(
       keymap.of([
+        // Which key is which, and why, is in ui/keys.ts.
         // — Inline formatting —
-        { key: 'Mod-b', run: (view) => toggleWrap(view, '**') },
-        { key: 'Mod-i', run: (view) => toggleWrap(view, '*') },
-        // Ctrl+E belongs to Reader mode (DESIGN-SYSTEM §7). Inline code has
-        // no shortcut until a free one is chosen rather than borrowed.
-        { key: 'Mod-Shift-x', run: (view) => toggleWrap(view, '~~') },
-        { key: 'Mod-k', run: insertLink },
+        { key: keyOf('bold'), run: (view) => toggleWrap(view, '**') },
+        { key: keyOf('italic'), run: (view) => toggleWrap(view, '*') },
+        { key: keyOf('strike'), run: (view) => toggleWrap(view, '~~') },
+        { key: keyOf('link'), run: insertLink },
 
         // — Block structure —
-        { key: 'Mod-Alt-1', run: (view) => setHeading(view, 1) },
-        { key: 'Mod-Alt-2', run: (view) => setHeading(view, 2) },
-        { key: 'Mod-Alt-3', run: (view) => setHeading(view, 3) },
-        { key: 'Mod-Shift-8', run: (view) => toggleList(view, 'bullet') },
-        { key: 'Mod-Shift-7', run: (view) => toggleList(view, 'ordered') },
-        { key: 'Mod-Shift-t', run: (view) => toggleList(view, 'task') },
-        { key: 'Mod-Shift-q', run: toggleQuote },
+        { key: keyOf('heading1'), run: (view) => setHeading(view, 1) },
+        { key: keyOf('heading2'), run: (view) => setHeading(view, 2) },
+        { key: keyOf('heading3'), run: (view) => setHeading(view, 3) },
+        { key: keyOf('bulletList'), run: (view) => toggleList(view, 'bullet') },
+        { key: keyOf('orderedList'), run: (view) => toggleList(view, 'ordered') },
+        { key: keyOf('taskList'), run: (view) => toggleList(view, 'task') },
+        { key: keyOf('quote'), run: toggleQuote },
 
         // — Plain Up/Down step *into* a rendered block rather than over it.
         //   These return false whenever no block is adjacent, so ordinary
@@ -152,30 +152,26 @@ export function editorKeymap(hooks: KeymapHooks = {}): Extension {
         { key: 'ArrowUp', run: stepUpIntoBlock },
 
         // — Moving around by block, the way a document editor does —
-        { key: 'Mod-ArrowDown', run: nextBlock },
-        { key: 'Mod-ArrowUp', run: prevBlock },
-        { key: 'Mod-Alt-ArrowDown', run: asJump(nextHeading) },
-        { key: 'Mod-Alt-ArrowUp', run: asJump(prevHeading) },
-        { key: 'Mod-l', run: selectBlock },
+        { key: keyOf('nextBlock'), run: nextBlock },
+        { key: keyOf('previousBlock'), run: prevBlock },
+        { key: keyOf('nextHeading'), run: asJump(nextHeading) },
+        { key: keyOf('previousHeading'), run: asJump(prevHeading) },
+        { key: keyOf('selectBlock'), run: selectBlock },
 
-        // — Folding a section away. Ctrl+Shift+[ / ] are CodeMirror's own
-        //   pair; this one adds "the section the caret is in", which is what
-        //   a document editor is usually asked for. —
+        // — Folding a section away —
         {
-          key: 'Mod-Shift-f',
+          key: keyOf('foldSection'),
           run: (view) => toggleSectionAt(view, view.state.selection.main.head)
         },
 
-        // — Moving the block itself. Alt+arrows stay with CodeMirror's own
-        //   move-line, which is what every editor on this platform does; the
-        //   block move is the Ctrl+Shift pair, which Typora and Notion use. —
-        { key: 'Mod-Shift-ArrowUp', run: moveBlockUp },
-        { key: 'Mod-Shift-ArrowDown', run: moveBlockDown },
+        // — Moving the block itself —
+        { key: keyOf('moveBlockUp'), run: moveBlockUp },
+        { key: keyOf('moveBlockDown'), run: moveBlockDown },
 
         // — Where was I? Consumed either way: falling through to the default
         //   would move the caret a word sideways, which reads as a bug. —
-        { key: 'Alt-ArrowLeft', run: (view) => (jumpBack(view), true) },
-        { key: 'Alt-ArrowRight', run: (view) => (jumpForward(view), true) },
+        { key: keyOf('jumpBack'), run: (view) => (jumpBack(view), true) },
+        { key: keyOf('jumpForward'), run: (view) => (jumpForward(view), true) },
 
         // — Tables. All three fall through when the caret is elsewhere, so Tab
         //   still indents, Shift+Tab still outdents and Escape still closes
@@ -184,15 +180,11 @@ export function editorKeymap(hooks: KeymapHooks = {}): Extension {
         { key: 'Shift-Tab', run: prevTableCell },
         { key: 'Escape', run: exitTable },
 
-        { key: 'Mod-f', run: fromHook(hooks.onFind) },
-        // Go to line and go to heading are the menu's (menu.rs): WebView2
-        // takes Ctrl+P for printing before the page is asked, and the window's
-        // accelerators run first. The binding stays as a second route for when
-        // the menu is not the one that got the key.
-        { key: 'Mod-p', run: fromHook(hooks.onGoToHeading) },
-        { key: 'Mod-g', run: gotoLine },
-        { key: 'Mod-/', run: fromHook(hooks.onToggleSource) },
-        { key: 'Mod-s', run: fromHook(hooks.onSave) }
+        { key: keyOf('find'), run: fromHook(hooks.onFind) },
+        { key: keyOf('goToHeading'), run: fromHook(hooks.onGoToHeading) },
+        { key: keyOf('goToLine'), run: gotoLine },
+        { key: keyOf('toggleSource'), run: fromHook(hooks.onToggleSource) },
+        { key: keyOf('save'), run: fromHook(hooks.onSave) }
       ])
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, ...foldKeymap, indentWithTab])

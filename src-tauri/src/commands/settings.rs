@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::fsops::atomic::{read_json, write_json};
+use crate::fsops::atomic::{read_json_keeping_damaged, write_json};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -118,7 +118,7 @@ impl Default for Settings {
 #[tauri::command]
 pub async fn settings_load(app: AppHandle) -> AppResult<Settings> {
     let dir = paths::config_dir(&app)?;
-    Ok(read_json(&dir.join("settings.json")).unwrap_or_default())
+    Ok(read_json_keeping_damaged(&dir.join("settings.json")).unwrap_or_default())
 }
 
 #[tauri::command]

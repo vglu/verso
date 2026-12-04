@@ -6,7 +6,7 @@
 import { DEFAULT_SETTINGS, type Settings, type ThemeSetting } from '../ipc/types';
 import { setMenuLabels, settingsLoad, settingsSave } from '../ipc/commands';
 import { getLang, menuLabels, setLang } from './i18n';
-import { clearUserTheme, loadUserTheme } from '../ui/userTheme';
+import { clearUserTheme, hasUserTheme, loadUserTheme } from '../ui/userTheme';
 import { syncWindowTheme } from '../ui/windowTheme';
 import { clampZoom, DEFAULT_ZOOM, nextZoom } from '../ui/zoom';
 import { plugins } from '../plugins/registry.svelte';
@@ -60,8 +60,10 @@ class SettingsStore {
   async applyUserTheme(): Promise<void> {
     const path = this.value.themeFile;
     if (!path) {
+      const had = hasUserTheme();
       clearUserTheme();
       this.themeError = null;
+      if (had) announceTheme();
       return;
     }
 
@@ -70,6 +72,8 @@ class SettingsStore {
     // built-in colours and says so, rather than failing silently or refusing
     // to start.
     this.themeError = result.ok ? null : (result.error ?? 'failed');
+    // The tokens have changed under whatever baked them in (Mermaid).
+    announceTheme();
   }
 
   /** Choose, replace or remove the user's theme. */
@@ -161,9 +165,7 @@ class SettingsStore {
     }
 
     // Open editors re-render theme-dependent content (Mermaid bakes colors in).
-    if (previous !== resolved) {
-      window.dispatchEvent(new CustomEvent(THEME_CHANGED_EVENT));
-    }
+    if (previous !== resolved) announceTheme();
   }
 
   /** One rung up or down the zoom ladder; `null` resets to 100%. */
@@ -217,6 +219,10 @@ class SettingsStore {
     const next = [path, ...this.value.recentFiles.filter((p) => p !== path)].slice(0, 10);
     this.update({ recentFiles: next });
   }
+}
+
+function announceTheme(): void {
+  window.dispatchEvent(new CustomEvent(THEME_CHANGED_EVENT));
 }
 
 function resolveTheme(setting: ThemeSetting): 'light' | 'dark' {

@@ -68,3 +68,12 @@ export function dirName(p: string): string {
   const dir = normalized.slice(0, idx);
   return p.includes('\\') ? dir.replace(/\//g, '\\') : dir;
 }
+
+/**
+ * The form two paths are compared in. Windows paths are case-insensitive, and
+ * either separator may arrive from a dialog, a drop or a link.
+ */
+export function pathKey(p: string): string {
+  const unified = p.replace(/\\/g, '/');
+  return /^[a-zA-Z]:/.test(unified) ? unified.toLowerCase() : unified;
+}

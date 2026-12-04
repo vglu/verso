@@ -1,5 +1,6 @@
 use crate::error::{AppError, AppResult};
 use crate::fsops::atomic::{read_json, write_json};
+use crate::fsops::encoding::decode;
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -80,8 +81,21 @@ pub async fn draft_delete(app: AppHandle, doc_id: String) -> AppResult<()> {
     Ok(())
 }
 
-/// Drafts worth offering to restore: the file still exists and the draft is
-/// newer than what is on disk. Stale drafts are cleaned up as we go.
+/// Whether the file already holds the draft's text, so nothing would be lost
+/// by forgetting the draft. Any doubt — no file, unreadable, undecodable — is
+/// a "no".
+fn already_on_disk(draft: &Draft) -> bool {
+    let target = std::path::Path::new(&draft.path);
+    std::fs::read(target)
+        .ok()
+        .and_then(|bytes| decode(&bytes, target).ok())
+        .is_some_and(|file| file.content == draft.content)
+}
+
+/// Drafts worth offering to restore: every one whose text is not in its file.
+///
+/// A newer file is not proof that the draft was saved — a pull or a sync
+/// client moves the date too — so only identical text removes one.
 #[tauri::command]
 pub async fn drafts_list(app: AppHandle) -> AppResult<Vec<DraftInfo>> {
     let dir = paths::drafts_dir(&app)?;
@@ -95,22 +109,16 @@ pub async fn drafts_list(app: AppHandle) -> AppResult<Vec<DraftInfo>> {
         if file.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }
+        // Unreadable or damaged: left where it is. It may be locked just now,
+        // and it may be the only copy.
         let Some(draft) = read_json::<Draft>(&file) else {
-            let _ = std::fs::remove_file(&file);
             continue;
         };
 
-        let target = std::path::Path::new(&draft.path);
-        let disk_mtime = std::fs::metadata(target).map(|m| paths::mtime_ms(&m)).ok();
-
-        match disk_mtime {
-            // File gone: the draft is the only copy left, keep offering it.
-            None => out.push(info(&draft)),
-            Some(disk) if draft.saved_at_ms > disk => out.push(info(&draft)),
-            // Disk is newer — the draft was already saved (or superseded).
-            Some(_) => {
-                let _ = std::fs::remove_file(&file);
-            }
+        if already_on_disk(&draft) {
+            let _ = std::fs::remove_file(&file);
+        } else {
+            out.push(info(&draft));
         }
     }
 
@@ -130,8 +138,36 @@ fn info(d: &Draft) -> DraftInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::draft_file;
+    use super::{already_on_disk, draft_file, Draft};
     use std::path::Path;
+
+    fn draft(path: &Path, content: &str) -> Draft {
+        Draft {
+            doc_id: "abc".into(),
+            path: path.to_string_lossy().to_string(),
+            base_mtime_ms: 0,
+            saved_at_ms: 0,
+            content: content.into(),
+        }
+    }
+
+    /// A file written after the draft is not a file holding the draft.
+    #[test]
+    fn a_draft_is_forgotten_only_when_the_file_holds_its_text() {
+        let dir = std::env::temp_dir().join(format!("verso-drafts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("doc.md");
+        std::fs::write(&file, b"one\r\ntwo\r\n").unwrap();
+
+        assert!(
+            already_on_disk(&draft(&file, "one\ntwo"))
+                || already_on_disk(&draft(&file, "one\ntwo\n"))
+        );
+        assert!(!already_on_disk(&draft(&file, "something typed")));
+        assert!(!already_on_disk(&draft(&dir.join("gone.md"), "one\ntwo")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A document id becomes a file name, so anything that can leave the
     /// drafts directory has to be refused before it is joined to a path.

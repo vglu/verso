@@ -38,10 +38,10 @@ describe('a rendered block cannot be deleted blind', () => {
     view.destroy();
   });
 
-  it('allows it once the table is open and its text is on screen', () => {
+  it('allows it once the reader has selected the table', () => {
     const view = viewOf(doc);
     view.dispatch({
-      selection: EditorSelection.cursor(tableFrom + 2),
+      selection: EditorSelection.range(tableFrom, tableTo),
       effects: setEditing.of(true)
     });
     view.dispatch({ changes: { from: tableFrom, to: tableTo, insert: '' } });

@@ -18,6 +18,12 @@ once people have written against it.
    and allowing it to run are two separate decisions, and Verso keeps them
    separate on purpose.
 
+A plugin that cannot be used is still listed, with the reason: no
+`manifest.json` or an invalid one, an unusable or repeated `id`, an entry file
+that is missing, outside the folder, unreadable or larger than 512 KB, a module
+that fails to load, or one that takes longer than two seconds to load or to
+format.
+
 Then **View → Format Document**, or `Alt+Shift+F`. Verso asks its own
 formatters first (JSON, CSV) and then every enabled plugin that offers itself
 for this file type, and stops at the first one with something to say.

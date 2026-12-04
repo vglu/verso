@@ -119,10 +119,10 @@ pub fn run() {
                 let files: Vec<String> = urls
                     .iter()
                     .filter_map(|u| u.to_file_path().ok())
-                    .filter(|p| paths::is_markdown(p))
+                    .filter(|p| p.is_file())
                     .map(|p| p.to_string_lossy().to_string())
                     .collect();
-                if !files.is_empty() {
+                if !files.is_empty() && !_app.state::<AppState>().hold_for_startup(&files) {
                     let _ = _app.emit("open-file", OpenFilePayload { paths: files });
                 }
             }

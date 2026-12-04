@@ -10,7 +10,7 @@ import {
   setSearchQuery
 } from '@codemirror/search';
 import type { EditorState } from '@codemirror/state';
-import type { EditorView, Panel, ViewUpdate } from '@codemirror/view';
+import { runScopeHandlers, type EditorView, type Panel, type ViewUpdate } from '@codemirror/view';
 import { t } from '../stores/i18n';
 
 /**
@@ -98,6 +98,8 @@ export function createSearchPanel(view: EditorView): Panel {
   field.setAttribute('aria-label', t('search.find'));
   field.autocomplete = 'off';
   field.spellcheck = false;
+  // What Ctrl+F looks for when the panel is already open.
+  field.setAttribute('main-field', 'true');
 
   const count = document.createElement('span');
   count.className = 'md-search-count';
@@ -135,8 +137,17 @@ export function createSearchPanel(view: EditorView): Panel {
   const regexpBox = regexpToggle.querySelector('input')!;
   const wordBox = wordToggle.querySelector('input')!;
 
+  // Escape, F3 and Ctrl+G are the editor's bindings; a panel field has to hand
+  // them over or they do nothing.
+  const passOn = (event: KeyboardEvent): boolean => {
+    if (!runScopeHandlers(view, event, 'search-panel')) return false;
+    event.preventDefault();
+    return true;
+  };
+
   field.addEventListener('input', commit);
   field.addEventListener('keydown', (event) => {
+    if (passOn(event)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       if (event.shiftKey) findPrevious(view);
@@ -145,11 +156,18 @@ export function createSearchPanel(view: EditorView): Panel {
   });
   replaceField.addEventListener('input', commit);
   replaceField.addEventListener('keydown', (event) => {
+    if (passOn(event)) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       replaceNext(view);
     }
   });
+
+  const close = button('✕', t('search.close'), () => {
+    closeSearchPanel(view);
+    view.focus();
+  });
+  close.name = 'close';
 
   findRow.append(
     field,
@@ -157,10 +175,7 @@ export function createSearchPanel(view: EditorView): Panel {
     button('↑', t('search.previous'), () => findPrevious(view)),
     button('↓', t('search.next'), () => findNext(view)),
     button(t('search.all'), t('search.allTitle'), () => selectMatches(view)),
-    button('✕', t('search.close'), () => {
-      closeSearchPanel(view);
-      view.focus();
-    })
+    close
   );
 
   replaceRow.append(
@@ -180,6 +195,9 @@ export function createSearchPanel(view: EditorView): Panel {
   dom.append(findRow, replaceRow, flags, hint);
 
   const refresh = (): void => {
+    // Nothing can be replaced in a document that is being read.
+    replaceRow.hidden = view.state.readOnly;
+
     const query = getSearchQuery(view.state);
     if (!field.value && query.search) field.value = query.search;
 

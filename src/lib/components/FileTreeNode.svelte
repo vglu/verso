@@ -3,6 +3,7 @@
   import { workspace } from '../stores/workspace.svelte';
   import { tabs } from '../stores/tabs.svelte';
   import type { TreeEntry } from '../ipc/types';
+  import { t } from '../stores/i18n';
   import { tip } from '../ui/tooltip';
 
   interface Props {
@@ -48,7 +49,7 @@
   class="row"
   class:active={isActive}
   class:dir={entry.isDir}
-  style="padding-left: {8 + depth * 14}px"
+  style="padding-left: {8 + Math.min(depth, 8) * 14}px"
   role="treeitem"
   data-path={entry.path}
   data-dir={entry.isDir ? 'true' : undefined}
@@ -83,7 +84,8 @@
 
   <span class="label">{entry.isDir ? entry.name : displayName(entry.name)}</span>
   {#if isDirty}
-    <span class="dirty" use:tip={'Unsaved changes'} aria-label="Unsaved changes"></span>
+    <span class="dirty" use:tip={t('common.unsaved')} role="img" aria-label={t('common.unsaved')}
+    ></span>
   {/if}
 </div>
 
@@ -125,6 +127,11 @@
       background: var(--bg-hover);
       color: var(--fg-ui);
     }
+
+    .row.active:hover {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
   }
 
   .row.dir {
@@ -141,6 +148,12 @@
 
   .chev.open {
     transform: rotate(90deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chev {
+      transition: none;
+    }
   }
 
   .spacer {

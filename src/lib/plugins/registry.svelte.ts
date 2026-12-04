@@ -1,5 +1,5 @@
 import { pluginsLoad } from '../ipc/commands';
-import { pluginHost, type LoadedPlugin } from './host';
+import { pluginHost, type BrokenPlugin, type LoadedPlugin, type PluginFailure } from './host';
 import type { FormatContext, FormatResult } from '../format/types';
 
 /**
@@ -12,18 +12,34 @@ import type { FormatContext, FormatResult } from '../format/types';
 class PluginRegistry {
   installed = $state<LoadedPlugin[]>([]);
   enabled = $state<string[]>([]);
-  /** Plugins that would not load, by id, with the reason to show. */
-  failures = $state<Record<string, string>>({});
+  /** Folders that are not working plugins, with the reason to show. */
+  broken = $state<BrokenPlugin[]>([]);
+  /** Plugins that would not run in the sandbox, by id, with the reason. */
+  failures = $state<Record<string, PluginFailure>>({});
+  /** Why the plugins folder itself could not be read. */
+  loadError = $state<string | null>(null);
   loaded = $state(false);
+
+  constructor() {
+    pluginHost.onFailure = () => (this.failures = Object.fromEntries(pluginHost.failures));
+  }
 
   /** Read the folder and start whichever plugins the reader has turned on. */
   async load(enabledIds: string[]): Promise<void> {
     this.enabled = [...enabledIds];
     try {
-      this.installed = await pluginsLoad();
+      const scan = await pluginsLoad();
+      this.installed = scan.plugins;
+      this.broken = scan.broken;
+      this.loadError = null;
     } catch (error) {
       console.warn('plugins could not be read', error);
       this.installed = [];
+      this.broken = [];
+      this.loadError =
+        error && typeof error === 'object' && 'message' in error
+          ? String(error.message)
+          : String(error);
     }
     this.loaded = true;
     this.startEnabled();
@@ -40,12 +56,10 @@ class PluginRegistry {
   }
 
   private startEnabled(): void {
-    const failures: Record<string, string> = {};
     for (const plugin of this.installed) {
       if (!this.enabled.includes(plugin.manifest.id)) continue;
       pluginHost.load(plugin);
     }
-    this.failures = failures;
   }
 
   /** The enabled plugins that offer themselves for this extension. */
@@ -58,15 +72,13 @@ class PluginRegistry {
     );
   }
 
-  /** Run one, and record why if it had nothing to give. */
+  /** Run one. If it hung, the host records why and tells `failures`. */
   async format(
     plugin: LoadedPlugin,
     text: string,
     context: FormatContext
   ): Promise<FormatResult | null> {
     const result = await pluginHost.format(plugin.manifest.id, text, context);
-    const failure = pluginHost.failures.get(plugin.manifest.id);
-    if (failure) this.failures = { ...this.failures, [plugin.manifest.id]: failure };
     if (!result || result.text === text) return null;
     return result;
   }

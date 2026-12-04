@@ -84,8 +84,9 @@
   }
 
   /** Entering the tree lands on the open document, or on the first row. */
-  function onTreeFocus(): void {
-    if (!treeEl || treeEl.contains(document.activeElement) === false) {
+  function onTreeFocus(event: FocusEvent): void {
+    // The tree itself taking focus; a row inside it already has its place.
+    if (event.target === treeEl) {
       const current = treeEl?.querySelector<HTMLElement>('[aria-current="true"]');
       (current ?? treeEl?.querySelector<HTMLElement>('[role="treeitem"]'))?.focus();
     }
@@ -110,10 +111,19 @@
       document.documentElement.classList.remove('resizing');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
     };
 
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  function resizeByKey(event: KeyboardEvent): void {
+    const step = event.key === 'ArrowRight' ? 16 : event.key === 'ArrowLeft' ? -16 : 0;
+    if (!step) return;
+    event.preventDefault();
+    workspace.setWidth(workspace.width + step);
   }
 </script>
 
@@ -121,7 +131,7 @@
   class="sidebar"
   class:overlay={workspace.overlayMode}
   style="width: {workspace.width}px"
-  aria-label="Sidebar"
+  aria-label={t('sidebar.files')}
 >
   <div class="head">
     <span>{t('sidebar.files')}</span>
@@ -185,13 +195,18 @@
     {/if}
   </button>
 
+  <!-- A focusable separator is the ARIA pattern for a splitter. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="resizer"
     class:active={resizing}
     role="separator"
+    tabindex="0"
     aria-orientation="vertical"
-    aria-label="Resize sidebar"
+    aria-valuenow={workspace.width}
+    aria-label={t('common.resize')}
     onpointerdown={startResize}
+    onkeydown={resizeByKey}
   ></div>
 </aside>
 
@@ -203,6 +218,8 @@
   .sidebar {
     position: relative;
     flex-shrink: 0;
+    /* A width dragged on a wide window must not swallow a narrow one. */
+    max-width: 40vw;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -211,6 +228,7 @@
   }
 
   .sidebar.overlay {
+    max-width: 80vw;
     position: absolute;
     top: 0;
     bottom: 0;
@@ -238,11 +256,10 @@
   .head-action {
     display: grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: var(--radius-s);
     color: var(--fg-faint);
-    opacity: 0.65;
     transition:
       opacity var(--t-fast) var(--ease),
       background-color var(--t-fast) var(--ease),

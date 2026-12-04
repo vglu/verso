@@ -6,6 +6,8 @@ import {
   Prec,
   StateField,
   type Extension,
+  type Transaction,
+  type TransactionSpec,
   type Range
 } from '@codemirror/state';
 import { editingField, isReaderMode, readerMode, setEditing } from './editing';
@@ -25,12 +27,14 @@ import {
   SoftBreakWidget,
   FenceChipWidget,
   HrWidget,
-  ImageWidget,
-  TableWidget
+  ImageWidget
 } from './widgets';
+import { focusPosition, pasteIntoCell, tableCaret, tableEdit, TableWidget } from './tableWidget';
+import { cellAt, readGrid } from '../tableModel';
 import { MathWidget, MermaidWidget } from './richWidgets';
 import { frontmatterRange, isInFrontmatter } from '../frontmatter';
 import { displayMathOnLine, findInlineMath } from '../mathScan';
+import { bareDestination, linkParts } from '../markdownRead';
 
 /**
  * Live preview: Markdown renders in place, and the raw syntax comes back on
@@ -198,11 +202,16 @@ export function buildInlineForRange(state: EditorState, from: number, to: number
   const owned = renderedBlocks(state);
   const insideBlock = (pos: number): boolean => owned.some((b) => pos >= b.from && pos < b.to);
 
+  // A node that merely starts inside a block can run past it: a quote whose
+  // first lines are a table goes on after the table ends.
+  const swallowed = (a: number, b: number): boolean =>
+    owned.some((block) => a >= block.from && b <= block.to);
+
   syntaxTree(state).iterate({
     from,
     to,
     enter: (node) => {
-      if (insideBlock(node.from)) return false;
+      if (swallowed(node.from, node.to)) return false;
       if (isInFrontmatter(matter, node.from, node.to)) return false;
       return handleNode(node, state, active, dir, built, from, to);
     }
@@ -391,18 +400,11 @@ function handleNode(
   // — Links and images —
   if (name === 'Image') {
     if (!lineActive(node.from)) {
-      // Read the destination and the alt text off the tree rather than
-      // re-parsing with a regex: titles in single quotes, brackets inside the
-      // alt text and angle-bracketed URLs with spaces are all legal, and all
-      // of them defeated the pattern this used to use.
-      const url = node.node.getChild('URL');
-      const marks = node.node.getChildren('LinkMark');
-      const altFrom = marks[0]?.to ?? node.from + 2;
-      const altTo = marks[1]?.from ?? altFrom;
+      const { url, textFrom, textTo } = linkParts(state, node.node);
 
-      if (url) {
-        const target = state.doc.sliceString(url.from, url.to).replace(/^<|>$/g, '');
-        const alt = altTo > altFrom ? state.doc.sliceString(altFrom, altTo) : '';
+      if (url !== null) {
+        const target = bareDestination(url);
+        const alt = textTo > textFrom ? state.doc.sliceString(textFrom, textTo) : '';
         pushReplace(
           built,
           Decoration.replace({ widget: new ImageWidget(target, alt, dir, node.from) }),
@@ -437,7 +439,9 @@ function handleNode(
     const parent = node.node.parent?.name;
     // A bare autolink is the visible text — only hide the URL of `[a](b)`.
     if ((parent === 'Link' || parent === 'Image') && !lineActive(node.from)) {
-      pushHide(built, node.from, node.to);
+      // Only the destination: an address that *is* the label stays on screen.
+      const { textTo } = linkParts(state, node.node.parent!);
+      if (node.from >= textTo) pushHide(built, node.from, node.to);
     } else if (!parent || parent === 'Paragraph') {
       pushMark(built, 'md-link', node.from, node.to);
     }
@@ -589,11 +593,16 @@ function scanBlocks(state: EditorState, allowForce = true): BlockRange[] {
   tree.iterate({
     enter: (node) => {
       if (node.name === 'Table') {
+        // In a quote or an indented list the markers in front of the first row
+        // belong to the block, or they are left behind as a line of their own.
+        const line = state.doc.lineAt(node.from);
+        const lead = state.doc.sliceString(line.from, node.from);
+        const from = /^[ \t>]*$/.test(lead) ? line.from : node.from;
         found.push({
           kind: 'table',
-          from: node.from,
+          from,
           to: node.to,
-          source: state.doc.sliceString(node.from, node.to),
+          source: state.doc.sliceString(from, node.to),
           srcClass: 'md-table-src'
         });
         return false;
@@ -607,18 +616,15 @@ function scanBlocks(state: EditorState, allowForce = true): BlockRange[] {
         const alone = line.text.trim() === state.doc.sliceString(node.from, node.to).trim();
         if (!alone) return false;
 
-        const url = node.node.getChild('URL');
-        if (!url) return false;
-        const marks = node.node.getChildren('LinkMark');
-        const altFrom = marks[0]?.to ?? node.from + 2;
-        const altTo = marks[1]?.from ?? altFrom;
+        const { url, textFrom, textTo } = linkParts(state, node.node);
+        if (url === null) return false;
 
         found.push({
           kind: 'image',
           from: line.from,
           to: line.to,
-          source: state.doc.sliceString(url.from, url.to).replace(/^<|>$/g, ''),
-          alt: altTo > altFrom ? state.doc.sliceString(altFrom, altTo) : '',
+          source: bareDestination(url),
+          alt: textTo > textFrom ? state.doc.sliceString(textFrom, textTo) : '',
           srcClass: 'md-img-src'
         });
         return false;
@@ -726,13 +732,37 @@ function previewWidget(block: BlockRange, dir: string): WidgetType {
   }
 }
 
-function blockWidget(block: BlockRange, dir: string): Decoration {
+/** `row:col` of the table cell the selection lies in, to mark it in the grid. */
+function selectedCell(state: EditorState, block: BlockRange): string | null {
+  const main = state.selection.main;
+  if (main.empty || main.from < block.from || main.to > block.to) return null;
+  const grid = readGrid(block.source, block.from);
+  if (!grid) return null;
+  const { row, col } = cellAt(grid, main.head);
+  return `${row}:${col}`;
+}
+
+/**
+ * A table is edited in its rendered grid and never opens into source
+ * (ADR-003 §3), so it is drawn the same way wherever the caret is.
+ */
+function tableDecoration(state: EditorState, block: BlockRange): Decoration {
+  return Decoration.replace({
+    widget: new TableWidget(
+      block.source,
+      block.from,
+      isReaderMode(state) || state.readOnly,
+      selectedCell(state, block)
+    ),
+    block: true
+  });
+}
+
+function blockWidget(
+  block: BlockRange & { kind: Exclude<BlockKind, 'table'> },
+  dir: string
+): Decoration {
   switch (block.kind) {
-    case 'table':
-      return Decoration.replace({
-        widget: new TableWidget(block.source, block.from),
-        block: true
-      });
     case 'mermaid':
       return Decoration.replace({
         widget: new MermaidWidget(block.source, block.from),
@@ -781,6 +811,10 @@ function blockDecorations(
   }
 
   for (const block of blocks) {
+    if (block.kind === 'table') {
+      ranges.push(tableDecoration(state, block).range(block.from, block.to));
+      continue;
+    }
     if (isRangeActive(active, block.from, block.to)) {
       // Being edited: show the source, styled so it still reads as a block.
       const first = state.doc.lineAt(block.from).number;
@@ -803,7 +837,7 @@ function blockDecorations(
       }
       continue;
     }
-    ranges.push(blockWidget(block, dir).range(block.from, block.to));
+    ranges.push(blockWidget({ ...block, kind: block.kind }, dir).range(block.from, block.to));
   }
 
   return Decoration.set(ranges, true);
@@ -877,6 +911,32 @@ function softBreakRanges(state: EditorState, from: number, to: number): Range<De
   return ranges;
 }
 
+function moveBlock(tr: Transaction, block: BlockRange): BlockRange {
+  const from = tr.changes.mapPos(block.from, -1);
+  const to = tr.changes.mapPos(block.to, 1);
+  return block.kind === 'table'
+    ? { ...block, from, to, source: tr.state.doc.sliceString(from, to) }
+    : { ...block, from, to };
+}
+
+/**
+ * Tables the parser has not reached again keep their place: a partial tree
+ * says nothing about them, and dropping one would close the cell being typed in.
+ */
+function keepUnparsed(tr: Transaction, before: BlockRange[], found: BlockRange[]): BlockRange[] {
+  const parsed = syntaxTree(tr.state).length;
+  if (parsed >= tr.state.doc.length || tr.state.doc.length > TABLE_SCAN_LIMIT_BYTES) return found;
+
+  const kept = before
+    .filter((block) => block.kind === 'table')
+    .map((block) => moveBlock(tr, block))
+    .filter((block) => block.to >= parsed && readGrid(block.source, block.from) !== null);
+  if (kept.length === 0) return found;
+
+  const rest = found.filter((a) => !kept.some((b) => a.from <= b.to && a.to >= b.from));
+  return [...rest, ...kept].sort((a, b) => a.from - b.from);
+}
+
 const blockPreview = StateField.define<BlockState>({
   create(state) {
     const blocks = scanBlocks(state);
@@ -899,9 +959,24 @@ const blockPreview = StateField.define<BlockState>({
     if (!tr.docChanged && !tr.selection && !tr.reconfigured && !treeAdvanced && !startedEditing)
       return value;
 
-    const rescan = tr.docChanged || treeAdvanced;
-    const blocks = rescan ? scanBlocks(tr.state, !tr.docChanged) : value.blocks;
-    const paragraphs = rescan ? scanParagraphs(tr.state, !tr.docChanged) : value.paragraphs;
+    // A cell edit leaves every block where it was, so they are moved with the
+    // text rather than found again: while typing, the parser may not have got
+    // back to this table yet, and losing it would take the open cell with it.
+    const typed = tr.annotation(tableEdit) === true;
+    const rescan = (tr.docChanged && !typed) || treeAdvanced;
+    const blocks = rescan
+      ? keepUnparsed(tr, value.blocks, scanBlocks(tr.state, !tr.docChanged))
+      : typed
+        ? value.blocks.map((block) => moveBlock(tr, block))
+        : value.blocks;
+    const paragraphs = rescan
+      ? scanParagraphs(tr.state, !tr.docChanged)
+      : typed
+        ? value.paragraphs.map((p) => ({
+            from: tr.changes.mapPos(p.from, 1),
+            to: tr.changes.mapPos(p.to, -1)
+          }))
+        : value.paragraphs;
     return { blocks, paragraphs, decorations: blockDecorations(tr.state, blocks, paragraphs) };
   },
 
@@ -933,7 +1008,10 @@ const blockPreview = StateField.define<BlockState>({
  */
 function protectRenderedBlocks(field: StateField<BlockState>): Extension {
   return EditorState.transactionFilter.of((tr) => {
-    if (!tr.docChanged || tr.isUserEvent('input.reload')) return tr;
+    // A reload, and a reformat of the whole document, replace text on purpose.
+    if (!tr.docChanged || tr.isUserEvent('input.reload') || tr.isUserEvent('input.reformat')) {
+      return tr;
+    }
 
     const blocks = tr.startState.field(field, false)?.blocks;
     if (!blocks || blocks.length === 0) return tr;
@@ -944,7 +1022,14 @@ function protectRenderedBlocks(field: StateField<BlockState>): Extension {
     tr.changes.iterChangedRanges((fromA, toA) => {
       if (toA <= fromA) return; // pure insertion
       for (const block of blocks) {
-        if (isRangeActive(active, block.from, block.to)) continue; // open: visible
+        if (block.kind === 'table') {
+          // A table never opens; deleting it is deliberate only when the
+          // reader has selected it.
+          const chosen = tr.startState.selection.ranges.some(
+            (r) => !r.empty && r.from <= block.from && r.to >= block.to
+          );
+          if (chosen) continue;
+        } else if (isRangeActive(active, block.from, block.to)) continue; // open: visible
         // Only a deletion that reaches past the block's own edges is blind.
         if (fromA <= block.from && toA >= block.to) blocked = true;
       }
@@ -970,6 +1055,28 @@ export type { BlockRange };
  */
 export function renderedBlocks(state: EditorState): BlockRange[] {
   return state.field(blockPreview, false)?.blocks ?? [];
+}
+
+/** The table an end of the selection is in, if either is in one. */
+function tableAtSelection(state: EditorState): BlockRange | undefined {
+  const { from, to } = state.selection.main;
+  const within = (pos: number, block: BlockRange): boolean => pos >= block.from && pos <= block.to;
+  return renderedBlocks(state).find(
+    (b) => b.kind === 'table' && (within(from, b) || within(to, b))
+  );
+}
+
+/** Whether block commands must stand back: a row of a table holds no blocks. */
+export function selectionInTable(state: EditorState): boolean {
+  return tableAtSelection(state) !== undefined;
+}
+
+/** Paste into the selected table cell; false when the selection is in none. */
+export function pasteIntoTable(view: EditorView, text: string): boolean {
+  const table = tableAtSelection(view.state);
+  if (!table) return false;
+  pasteIntoCell(view, table.source, table.from, text);
+  return true;
 }
 
 /**
@@ -1040,6 +1147,76 @@ const editingTracker = EditorView.domEventHandlers({
   }
 });
 
+/** Whether `text` put at `from` would be read as one more row of a table. */
+function joinsTable(state: EditorState, from: number, text: string): boolean {
+  if (!text || text.startsWith('|') || text.startsWith('\n')) return false;
+  if (state.doc.lineAt(from).length !== 0) return false;
+  return renderedBlocks(state).some((b) => b.kind === 'table' && b.to === from - 1);
+}
+
+/** Paste and drop do not pass the input handler: the same line, kept between. */
+const spacingForInserts = EditorState.transactionFilter.of((tr) => {
+  const inserts = tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop');
+  if (!tr.docChanged || !(inserts || tr.isUserEvent('move.drop'))) return tr;
+
+  const breaks: { from: number; insert: string }[] = [];
+  tr.changes.iterChanges((fromA, _toA, fromB, _toB, inserted) => {
+    if (joinsTable(tr.startState, fromA, inserted.toString())) {
+      breaks.push({ from: fromB, insert: '\n' });
+    }
+  });
+  return breaks.length > 0 ? [tr, { changes: breaks, sequential: true }] : tr;
+});
+
+/**
+ * A line typed directly under a table is read as another row of it. When the
+ * caret sits on the blank line that ends a table, keep a blank line between.
+ */
+export function spaceAfterTable(
+  state: EditorState,
+  from: number,
+  to: number,
+  text: string
+): TransactionSpec | null {
+  if (from !== to || !joinsTable(state, from, text)) return null;
+  return {
+    changes: { from, insert: `\n${text}` },
+    selection: { anchor: from + 1 + text.length },
+    userEvent: 'input.type',
+    scrollIntoView: true
+  };
+}
+
+const spacing = EditorView.inputHandler.of((view, from, to, text) => {
+  if (view.composing || view.state.readOnly) return false;
+  const spec = spaceAfterTable(view.state, from, to, text);
+  if (!spec) return false;
+  view.dispatch(spec);
+  return true;
+});
+
+/**
+ * A caret that arrives inside a table (arrows, a jump, the toolbar's new
+ * table) belongs to a cell: left in the hidden source, typing would change
+ * text nobody can see.
+ */
+const caretIntoCell = EditorView.updateListener.of((update) => {
+  const arrived =
+    update.focusChanged ||
+    update.transactions.some((tr) => tr.selection && !tr.annotation(tableCaret));
+  if (!arrived) return;
+  const view = update.view;
+
+  queueMicrotask(() => {
+    if (!view.dom.isConnected || view.composing || !view.hasFocus || view.state.readOnly) return;
+    const main = view.state.selection.main;
+    const block = renderedBlocks(view.state).find(
+      (b) => b.kind === 'table' && main.from >= b.from && main.to <= b.to
+    );
+    if (block) focusPosition(view, block.source, block.from, main.anchor, main.head);
+  });
+});
+
 export function livePreview(): Extension {
   return [
     editingField,
@@ -1048,6 +1225,9 @@ export function livePreview(): Extension {
     // keymap handled — every arrow, every shortcut — never started editing.
     Prec.highest(editingTracker),
     blockPreview,
-    inlinePreview
+    inlinePreview,
+    spacing,
+    spacingForInserts,
+    caretIntoCell
   ];
 }

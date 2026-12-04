@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::fsops::atomic::{read_json, write_json};
+use crate::fsops::atomic::{read_json_keeping_damaged, write_json};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -82,7 +82,7 @@ fn default_split_ratio() -> f64 {
 #[tauri::command]
 pub async fn session_load(app: AppHandle) -> AppResult<Option<SessionState>> {
     let dir = paths::config_dir(&app)?;
-    Ok(read_json(&dir.join("session.json")))
+    Ok(read_json_keeping_damaged(&dir.join("session.json")))
 }
 
 #[tauri::command]

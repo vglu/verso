@@ -1,13 +1,12 @@
 import { EditorSelection } from '@codemirror/state';
 import { EditorView, WidgetType } from '@codemirror/view';
 import { isReaderMode, setEditing } from './editing';
-import { convertFileSrc } from '@tauri-apps/api/core';
-import { renderInline } from './inline';
-import { parseTable } from './table';
-import { cellsOfRow } from '../tableNav';
-import { decodeUrlPath, isRemoteUrl, joinPath, stripUrlSuffix } from '../pathUtil';
+import { isRemoteUrl } from '../pathUtil';
+import { referencedFile, resolveImageSrc } from '../references';
 import { allowImage } from '../../ipc/commands';
 import { t } from '../../stores/i18n';
+
+export { TableWidget } from './tableWidget';
 
 /**
  * Widgets are view-only. None of them mutate the document, with one
@@ -87,12 +86,23 @@ export class CheckboxWidget extends WidgetType {
     return other.checked === this.checked;
   }
 
+  /** Keep the element, so ticking it animates instead of replacing it. */
+  updateDOM(dom: HTMLElement): boolean {
+    if (!(dom instanceof HTMLInputElement)) return false;
+    dom.checked = this.checked;
+    dom.setAttribute('aria-label', t(this.checked ? 'task.done' : 'task.open'));
+    return true;
+  }
+
   toDOM(view: EditorView): HTMLElement {
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.className = 'md-task';
     input.checked = this.checked;
-    input.setAttribute('aria-label', this.checked ? 'Task done' : 'Task not done');
+    input.setAttribute('aria-label', t(this.checked ? 'task.done' : 'task.open'));
+    // The browser ticks on click whatever mousedown did; only the document
+    // decides what the box shows.
+    input.addEventListener('click', (event) => event.preventDefault());
 
     input.addEventListener('mousedown', (event) => {
       event.preventDefault();
@@ -108,7 +118,8 @@ export class CheckboxWidget extends WidgetType {
       if (!/^\[[ xX]\]$/.test(marker)) return;
 
       view.dispatch({
-        changes: { from: pos, to: pos + 3, insert: this.checked ? '[ ]' : '[x]' },
+        // Read from the text: the element outlives the widget that made it.
+        changes: { from: pos, to: pos + 3, insert: /x/i.test(marker) ? '[ ]' : '[x]' },
         userEvent: 'input'
       });
     });
@@ -212,7 +223,7 @@ export class ImageWidget extends WidgetType {
     img.addEventListener('error', () => {
       if (local && !retried && this.baseDir) {
         retried = true;
-        const file = joinPath(this.baseDir, decodeUrlPath(stripUrlSuffix(this.url)));
+        const file = referencedFile(this.url, this.baseDir);
         void allowImage(file)
           .then(() => {
             img.src = resolveImageSrc(this.url, this.baseDir);
@@ -235,22 +246,16 @@ export class ImageWidget extends WidgetType {
   }
 }
 
+/** A picture frame struck through; takes the colour of its label. */
+const BROKEN_IMAGE_ICON =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="m2.5 11.5 3.5-3.5 3 3M13.5 2 3 14.5"/></svg>';
+
 function brokenImage(label: string): HTMLElement {
   const box = document.createElement('span');
   box.className = 'md-img-broken';
-  box.textContent = `🖼 ${label}`;
+  box.innerHTML = BROKEN_IMAGE_ICON;
+  box.append(label);
   return box;
-}
-
-export function resolveImageSrc(url: string, baseDir: string): string {
-  if (isRemoteUrl(url)) return url;
-  const clean = decodeUrlPath(stripUrlSuffix(url));
-  if (!baseDir) return url;
-  try {
-    return convertFileSrc(joinPath(baseDir, clean));
-  } catch {
-    return url;
-  }
 }
 
 /**
@@ -377,128 +382,4 @@ export class FenceChipWidget extends WidgetType {
   ignoreEvent(event: Event): boolean {
     return event.target instanceof Element && event.target.closest('.md-fence-copy') !== null;
   }
-}
-
-/**
- * Rendered GFM table. Clicking a cell drops the caret into the corresponding
- * source position, which reveals the raw table for editing (EDITOR-CORE §5).
- */
-export class TableWidget extends WidgetType {
-  constructor(
-    readonly source: string,
-    readonly from: number
-  ) {
-    super();
-  }
-
-  eq(other: TableWidget): boolean {
-    return other.source === this.source;
-  }
-
-  /** Keeps the scrollbar honest before the widget is measured. */
-  get estimatedHeight(): number {
-    const lines = this.source.split('\n').length;
-    return Math.max(60, lines * 32 + 12);
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const parsed = parseTable(this.source);
-    const wrap = document.createElement('div');
-    wrap.className = 'md-table-wrap';
-
-    if (!parsed) {
-      // Not a shape we can render: show the source rather than nothing.
-      const pre = document.createElement('pre');
-      pre.className = 'md-table-src';
-      pre.textContent = this.source;
-      wrap.appendChild(pre);
-      return wrap;
-    }
-
-    const table = document.createElement('table');
-    table.className = 'md-table';
-
-    const thead = document.createElement('thead');
-    const headRow = document.createElement('tr');
-    parsed.header.forEach((cell, i) => {
-      const th = document.createElement('th');
-      applyAlign(th, parsed.align[i] ?? null);
-      renderInline(th, cell);
-      headRow.appendChild(th);
-    });
-    thead.appendChild(headRow);
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    for (const row of parsed.rows) {
-      const tr = document.createElement('tr');
-      row.forEach((cell, i) => {
-        const td = document.createElement('td');
-        applyAlign(td, parsed.align[i] ?? null);
-        renderInline(td, cell);
-        tr.appendChild(td);
-      });
-      tbody.appendChild(tr);
-    }
-    table.appendChild(tbody);
-
-    // One handler for the whole table: put the caret near what was clicked.
-    // In Reading Mode leave the painted table alone — the reader is selecting
-    // a cell to copy, not asking to see the pipes.
-    wrap.addEventListener('mousedown', (event) => {
-      if (readingClick(event) || isReaderMode(view.state)) return;
-      event.preventDefault();
-      const target = event.target as HTMLElement | null;
-      const cell = target?.closest('td, th') as HTMLTableCellElement | null;
-      view.dispatch({
-        selection: { anchor: this.sourcePosForCell(cell) },
-        effects: setEditing.of(true),
-        scrollIntoView: false
-      });
-      view.focus();
-    });
-
-    wrap.appendChild(table);
-    return wrap;
-  }
-
-  /**
-   * Map a clicked cell back to an offset inside the table source.
-   *
-   * Both coordinates matter. Landing on the right line but at its start means
-   * clicking the third column drops the caret in the first, and the reader has
-   * to find their way back to the cell they were already pointing at.
-   */
-  private sourcePosForCell(cell: HTMLTableCellElement | null): number {
-    if (!cell) return this.from;
-
-    const row = cell.parentElement as HTMLTableRowElement | null;
-    const isHeader = cell.tagName === 'TH';
-    const bodyIndex = row?.parentElement?.tagName === 'TBODY' ? (row?.rowIndex ?? 1) : 0;
-
-    // Source line: header is line 0, the delimiter is line 1, body starts at 2.
-    const lineIndex = isHeader ? 0 : bodyIndex + 1;
-    const lines = this.source.split('\n');
-    let offset = 0;
-    for (let i = 0; i < Math.min(lineIndex, lines.length - 1); i++) {
-      offset += (lines[i]?.length ?? 0) + 1;
-    }
-
-    const text = lines[Math.min(lineIndex, lines.length - 1)] ?? '';
-    const cells = cellsOfRow(text, this.from + offset);
-    // A short source row is padded out when rendered, so the rendered table
-    // can have columns this line does not.
-    const target = cells[Math.min(cell.cellIndex, cells.length - 1)];
-    return target ? target.from : this.from + offset;
-  }
-
-  ignoreEvent(event: Event): boolean {
-    // Hand mouse gestures to the browser so cell text can be selected and
-    // copied while Reading Mode keeps the table rendered.
-    return readingClick(event);
-  }
-}
-
-function applyAlign(cell: HTMLTableCellElement, align: 'left' | 'center' | 'right' | null): void {
-  if (align) cell.style.textAlign = align;
 }

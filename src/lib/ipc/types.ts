@@ -235,7 +235,8 @@ export type MenuActionId =
   | 'zoomReset'
   | 'exportHtml'
   | 'print'
-  | 'about';
+  | 'about'
+  | 'quit';
 
 export interface MenuActionPayload {
   id: MenuActionId;

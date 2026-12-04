@@ -97,6 +97,7 @@
       placeholder={t('palette.placeholder')}
       aria-label={t('palette.title')}
       aria-controls="palette-list"
+      aria-activedescendant={matches.length > 0 ? `palette-option-${selected}` : undefined}
       autocomplete="off"
       spellcheck="false"
     />
@@ -112,8 +113,10 @@
             class="row"
             class:selected={index === selected}
             role="option"
+            id="palette-option-{index}"
+            tabindex="-1"
             aria-selected={index === selected}
-            onmouseenter={() => (selected = index)}
+            onmousemove={() => (selected = index)}
             onclick={() => choose(index)}
           >
             <span class="level">H{match.item.level}</span>
@@ -190,9 +193,6 @@
     text-align: left;
     font-size: 13px;
     color: var(--fg-muted);
-    /* Colour only: the row under the cursor moves through a long list quickly,
-       and anything that shifts would strobe. */
-    transition: background-color var(--t-fast) var(--ease);
   }
 
   .row.selected {

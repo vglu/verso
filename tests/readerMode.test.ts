@@ -31,7 +31,7 @@ describe('Reading Mode', () => {
     handle.destroy();
   });
 
-  it('stops ignoring table clicks once reading mode is off', () => {
+  it('keeps table events to the grid once reading mode is off', () => {
     const handle = setup('| a | b |\n| - | - |\n| 1 | 2 |\n');
     handle.setReaderMode(false);
     const table = new TableWidget('| a | b |\n| - | - |\n| 1 | 2 |', 0);
@@ -39,7 +39,8 @@ describe('Reading Mode', () => {
     handle.view.contentDOM.appendChild(cell);
     const event = new MouseEvent('mousedown', { bubbles: true });
     Object.defineProperty(event, 'target', { value: cell });
-    expect(table.ignoreEvent(event)).toBe(false);
+    // The grid edits in place, so the editor must not act on its events too.
+    expect(table.ignoreEvent(event)).toBe(true);
     handle.destroy();
   });
 

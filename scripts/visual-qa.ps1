@@ -42,6 +42,19 @@ foreach ($file in @($settingsFile, $sessionFile)) {
     if (Test-Path $file) { Copy-Item $file (Join-Path $backup (Split-Path $file -Leaf)) }
 }
 
+# The drafts folder holds somebody's unsaved text, and this run writes and
+# deletes drafts of its own. The real ones are moved out of the way first and
+# put back at the end. The hold sits beside them, not in TEMP, so that a run
+# that dies leaves them where they can be found.
+if (Get-Process verso -ErrorAction SilentlyContinue) {
+    throw "Verso is running. Close it first: this run stops every Verso process."
+}
+$drafts = Join-Path $config 'drafts'
+$draftsHold = Join-Path $config 'drafts.qa-hold'
+if (Test-Path $draftsHold) {
+    throw "an earlier run left drafts in $draftsHold - move them back to $drafts first"
+}
+
 $docFull = (Resolve-Path $Doc).Path
 $secondFull = (Resolve-Path $Second).Path
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -90,7 +103,11 @@ function Set-State([string]$theme, [string]$layout) {
     } | ConvertTo-Json -Depth 8 | Out-File $sessionFile -Encoding utf8
 }
 
+$held = $false
 try {
+    # Inside the try, so that whatever fails afterwards puts them back.
+    if (Test-Path $drafts) { Move-Item $drafts $draftsHold }
+    $held = $true
     foreach ($theme in @('light', 'dark')) {
         foreach ($layout in @('single', 'split', 'preview')) {
             foreach ($width in $widths) {
@@ -146,6 +163,10 @@ finally {
         if (Test-Path $saved) { Copy-Item $saved $file -Force }
     }
     Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item (Join-Path $config 'drafts\*.json') -Force -ErrorAction SilentlyContinue
-    Write-Host "settings and session put back"
+    # Whatever is in drafts now was made by this run.
+    if ($held) {
+        Remove-Item $drafts -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $draftsHold) { Move-Item $draftsHold $drafts }
+    }
+    Write-Host "settings, session and drafts put back"
 }

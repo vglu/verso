@@ -2,6 +2,7 @@ import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, type EditorState, type SelectionRange } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { renderedBlocks } from './livePreview';
+import { headingLevel } from './markdownRead';
 
 /**
  * Moving around a document by its blocks.
@@ -85,7 +86,7 @@ export function prevBlock(view: EditorView): boolean {
 
 function headingPositions(state: EditorState): number[] {
   return blocksOf(state)
-    .filter((b) => /^(ATXHeading|SetextHeading)[1-6]?$/.test(b.name))
+    .filter((b) => headingLevel(b.name) !== null)
     .map((b) => b.from);
 }
 
@@ -233,7 +234,9 @@ function stepIntoBlock(view: EditorView, direction: 1 | -1): boolean {
 
   if (!crossed && !overshoots(view, range, direction, line.number, targetLine)) return false;
 
-  const entry = keepColumn(view, head, targetLine);
+  // A table keeps its grid, so there is no column of text to aim at: enter at
+  // the start of the row, which is its first cell.
+  const entry = crossed?.kind === 'table' ? targetLine.from : keepColumn(view, head, targetLine);
   if (entry === head) return false;
 
   view.dispatch({

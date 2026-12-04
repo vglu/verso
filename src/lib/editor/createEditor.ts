@@ -1,5 +1,7 @@
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, dropCursor } from '@codemirror/view';
+import { redoDepth, undoDepth } from '@codemirror/commands';
+import { formatStateAt, type FormatState } from './format';
 import { bracketMatching, indentOnInput, syntaxTree } from '@codemirror/language';
 import { highlightSelectionMatches, search } from '@codemirror/search';
 import { createSearchPanel } from './searchPanel';
@@ -7,12 +9,19 @@ import { searchRail } from './searchRail';
 import { markdownSupport } from './markdownLang';
 import { markdownFolding } from './folding';
 import { editorTheme } from './cmTheme';
-import { blocksRendered, documentDir, livePreview, readerMode } from './livePreview';
+import {
+  blocksRendered,
+  documentDir,
+  livePreview,
+  readerMode,
+  selectionInTable
+} from './livePreview';
 import { editingField, setEditing } from './livePreview/editing';
 import { editorKeymap, type KeymapHooks } from './keymap';
 import { activeOutlineIndex, extractOutline, type OutlineItem } from './outline';
 import { resetMermaid, THEME_CHANGED_EVENT } from './livePreview/richWidgets';
 import { isMarkdownFile, languageFor } from './language';
+import { hrefAt } from './markdownRead';
 
 export interface CursorInfo {
   line: number;
@@ -40,6 +49,20 @@ export interface ScrollAnchor {
 }
 
 /**
+ * What the chrome shows about editing at the caret: which buttons have
+ * anything to do and which are pressed.
+ */
+export interface EditFacts {
+  readOnly: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  hasSelection: boolean;
+  /** The selection is in a rendered table, where block commands do not apply. */
+  inTable: boolean;
+  format: FormatState;
+}
+
+/**
  * The only surface the app chrome uses to talk to the editor. Svelte
  * components never import CodeMirror directly (ARCHITECTURE §5).
  */
@@ -57,9 +80,16 @@ export interface EditorHandle {
   getCursor(): CursorInfo;
   setCursor(pos: number): void;
   getStats(): DocStats;
+  getEditFacts(): EditFacts;
+  /** Reading Mode, or a file that cannot be written: nothing may edit it. */
+  isReadOnly(): boolean;
+  /** The first position on screen. */
+  getViewportStart(): number;
   getScrollAnchor(): ScrollAnchor;
   setScrollAnchor(anchor: ScrollAnchor): void;
   setReadOnly(value: boolean): void;
+  /** The document moved (Save As): folder, kind and permissions may all differ. */
+  setLocation(dir: string, fileName: string, readOnly: boolean): void;
   setSpellcheck(value: boolean): void;
   setReaderMode(value: boolean): void;
   isReaderMode(): boolean;
@@ -112,8 +142,13 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   const readerComp = new Compartment();
   const previewComp = new Compartment();
   const languageComp = new Compartment();
+  const kindComp = new Compartment();
 
-  const markdown = isMarkdownFile(options.fileName ?? 'untitled.md');
+  let dir = options.dir;
+  let fileName = options.fileName;
+  let spellcheck = options.spellcheck ?? false;
+  let fileReadOnly = options.readOnly ?? false;
+  let markdown = isMarkdownFile(fileName ?? 'untitled.md');
 
   // Reading Mode is the default: open a file, look at it, copy from a table.
   // Ctrl+E turns editing on for this tab; the next file starts reading again.
@@ -159,7 +194,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       const modifier = event.ctrlKey || event.metaKey;
       if (!modifier) return false;
 
-      const href = el.dataset.href ?? hrefFromSource(view, el);
+      // A painted table cell carries its own; elsewhere the parser knows.
+      const href = el.dataset.href ?? hrefAt(view.state, view.posAtDOM(el));
       if (!href) return false;
 
       event.preventDefault();
@@ -174,19 +210,38 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
    * reader mode, read-only and source mode would quietly revert while the
    * handle still reported them as set.
    */
-  const buildExtensions = (): Extension[] => [
+  /** Everything that depends on where the document lives and what it is. */
+  const kindExtensions = (): Extension[] => [
     // Markdown is built in; any other language arrives asynchronously and is
     // dropped into this compartment when it does.
     languageComp.of(markdown ? markdownSupport() : []),
+    documentDir.of(dir),
+    markdown ? markdownFolding() : [],
+    markdown ? [] : EditorView.editorAttributes.of({ class: 'cm-code' }),
+    EditorView.contentAttributes.of({
+      class: markdown ? 'md-doc' : 'md-doc cm-code-content',
+      spellcheck: spellcheck ? 'true' : 'false',
+      autocorrect: 'off',
+      autocapitalize: 'off'
+    })
+  ];
+
+  const buildExtensions = (): Extension[] => [
+    // One gate for every command, shortcut, widget and formatter: `readOnly`
+    // alone does not stop a programmatic dispatch, and each of them forgetting
+    // to ask was how Ctrl+B edited a document being read.
+    EditorState.transactionFilter.of((tr) =>
+      tr.docChanged && tr.startState.readOnly && !tr.isUserEvent('input.reload') ? [] : tr
+    ),
+    kindComp.of(kindExtensions()),
     editorTheme(),
     // Live preview is one compartment so it can be switched off wholesale.
     // Source mode is not a degraded view — it is the document exactly as the
     // file holds it, which is the right tool whenever the rendering gets in
     // the way of the edit.
     previewComp.of(sourceOn || !markdown ? [] : livePreview()),
-    documentDir.of(options.dir),
     readerComp.of(readerMode.of(readerOn)),
-    readOnlyComp.of(EditorState.readOnly.of(readerOn || (options.readOnly ?? false))),
+    readOnlyComp.of(EditorState.readOnly.of(readerOn || fileReadOnly)),
     editorKeymap(options.keymapHooks ?? {}),
     EditorView.lineWrapping,
     // No `drawSelection()` on purpose. It paints the selection as its own
@@ -198,7 +253,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     dropCursor(),
     bracketMatching(),
     indentOnInput(),
-    markdown ? markdownFolding() : [],
     // Other occurrences of the selected text, like Notepad++: the drag itself
     // stays on the line being selected, and matching spans elsewhere only
     // light up. That is not rectangular selection.
@@ -206,13 +260,6 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     search({ top: true, createPanel: createSearchPanel }),
     searchRail,
     EditorState.allowMultipleSelections.of(true),
-    markdown ? [] : EditorView.editorAttributes.of({ class: 'cm-code' }),
-    EditorView.contentAttributes.of({
-      class: markdown ? 'md-doc' : 'md-doc cm-code-content',
-      spellcheck: options.spellcheck ? 'true' : 'false',
-      autocorrect: 'off',
-      autocapitalize: 'off'
-    }),
     listener,
     linkHandler
   ];
@@ -228,11 +275,16 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
   // A non-Markdown file gets its grammar as soon as it arrives. The document
   // is already on screen by then, as plain text — which is what it would have
   // been anyway, so nothing waits for this.
-  if (!markdown && options.fileName) {
-    void languageFor(options.fileName).then((support) => {
-      if (support) view.dispatch({ effects: languageComp.reconfigure(support) });
+  const loadLanguage = (): void => {
+    const asked = fileName;
+    if (markdown || !asked) return;
+    void languageFor(asked).then((support) => {
+      if (support && asked === fileName) {
+        view.dispatch({ effects: languageComp.reconfigure(support) });
+      }
     });
-  }
+  };
+  loadLanguage();
 
   // Theme-dependent widgets (Mermaid) rebuild on a theme switch. Re-issuing
   // the current selection is enough to make the block field recompute.
@@ -275,6 +327,8 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: content },
         selection: { anchor: head },
+        // Says the whole document is being replaced on purpose, tables and all.
+        userEvent: 'input.reformat',
         scrollIntoView: true
       });
     },
@@ -334,6 +388,19 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
 
     getStats: () => computeStats(view.state.doc.toString()),
 
+    getEditFacts: () => ({
+      readOnly: view.state.readOnly,
+      canUndo: undoDepth(view.state) > 0,
+      canRedo: redoDepth(view.state) > 0,
+      hasSelection: !view.state.selection.main.empty,
+      inTable: selectionInTable(view.state),
+      format: formatStateAt(view.state)
+    }),
+
+    isReadOnly: () => view.state.readOnly,
+
+    getViewportStart: () => view.visibleRanges[0]?.from ?? 0,
+
     getScrollAnchor: () => captureAnchor(view),
 
     setScrollAnchor(anchor) {
@@ -347,11 +414,36 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
      * spell checker's own work along with it.
      */
     setSpellcheck(value) {
+      spellcheck = value;
       view.contentDOM.setAttribute('spellcheck', value ? 'true' : 'false');
     },
 
     setReadOnly(value) {
       view.dispatch({ effects: readOnlyComp.reconfigure(EditorState.readOnly.of(value)) });
+    },
+
+    setLocation(nextDir, nextName, readOnly) {
+      fileReadOnly = readOnly;
+      view.dispatch({
+        effects: readOnlyComp.reconfigure(EditorState.readOnly.of(readerOn || fileReadOnly))
+      });
+      if (nextDir === dir && nextName === fileName) return;
+      dir = nextDir;
+      fileName = nextName;
+      markdown = isMarkdownFile(nextName);
+      view.dispatch({
+        effects: [
+          kindComp.reconfigure(kindExtensions()),
+          previewComp.reconfigure(sourceOn || !markdown ? [] : livePreview())
+        ]
+      });
+      // A compartment inside another keeps its own content when the outer one
+      // is reconfigured, so the grammar has to be replaced by name.
+      view.dispatch({ effects: languageComp.reconfigure(markdown ? markdownSupport() : []) });
+      // The new attributes replaced the class list.
+      view.contentDOM.classList.toggle('md-reader', readerOn);
+      view.contentDOM.classList.toggle('md-source', sourceOn);
+      loadLanguage();
     },
 
     setReaderMode(value) {
@@ -364,7 +456,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
           // the document is still editable — keystrokes, toolbar buttons and
           // task checkboxes all reached the file with nothing on screen to
           // show it had happened.
-          readOnlyComp.reconfigure(EditorState.readOnly.of(value || (options.readOnly ?? false)))
+          readOnlyComp.reconfigure(EditorState.readOnly.of(value || fileReadOnly))
         ]
       });
     },
@@ -376,7 +468,7 @@ export function createEditor(options: CreateEditorOptions): EditorHandle {
     setSourceMode(value) {
       if (value === sourceOn) return;
       sourceOn = value;
-      view.dispatch({ effects: previewComp.reconfigure(value ? [] : livePreview()) });
+      view.dispatch({ effects: previewComp.reconfigure(value || !markdown ? [] : livePreview()) });
       view.contentDOM.classList.toggle('md-source', value);
       // Source mode is editing rather than reading, and the reading measure is
       // in the way of a table of pipes. The class goes on the editor itself,
@@ -433,28 +525,4 @@ export function computeStats(text: string): DocStats {
   const trimmed = text.trim();
   const words = trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
   return { words, chars: text.length };
-}
-
-/** Recover a link target when the click landed on rendered (concealed) text. */
-function hrefFromSource(view: EditorView, el: HTMLElement): string | null {
-  const pos = view.posAtDOM(el);
-  const line = view.state.doc.lineAt(pos);
-  const text = line.text;
-  const offset = pos - line.from;
-
-  const pattern = /\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+"[^"]*")?\s*\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (offset >= match.index && offset <= match.index + match[0].length) {
-      return match[2] ?? null;
-    }
-  }
-
-  const bare = /https?:\/\/\S+/g;
-  while ((match = bare.exec(text)) !== null) {
-    if (offset >= match.index && offset <= match.index + match[0].length) {
-      return match[0];
-    }
-  }
-  return null;
 }

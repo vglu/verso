@@ -3,13 +3,13 @@
   import { workspace } from '../stores/workspace.svelte';
   import { settings } from '../stores/settings.svelte';
   import { createEditor } from '../editor/createEditor';
-  import { extractOutline } from '../editor/outline';
   import { createOutlineSync } from '../editor/outlineSync';
 
   interface Props {
     /** Which half of the window this host draws. */
     pane: PaneId;
-    onLinkClick: (href: string) => void;
+    /** With the folder of the document it was clicked in. */
+    onLinkClick: (href: string, fromDir: string) => void;
     onFind: () => void;
     onSave: () => void;
     onToggleSource: () => void;
@@ -35,10 +35,7 @@
   const outlineSync = createOutlineSync(
     {
       activeId: () => tabs.active?.id ?? null,
-      outlineOf: (id) => {
-        const handle = tabs.handleOf(id);
-        return handle ? extractOutline(handle.view.state) : null;
-      },
+      outlineOf: (id) => tabs.handleOf(id)?.getOutline() ?? null,
       activeIndexOf: (id) => tabs.handleOf(id)?.getActiveOutlineIndex() ?? -1
     },
     (items, activeIndex) => workspace.setOutline(items, activeIndex)
@@ -60,13 +57,17 @@
     const handle = tabs.handleOf(tabId);
     if (!handle || tabs.active?.id !== tabId) return;
     workspace.activeOutline = handle.getActiveOutlineIndex();
-    workspace.viewportFrom = handle.view.visibleRanges[0]?.from ?? 0;
+    workspace.viewportFrom = handle.getViewportStart();
   }
 
   /** Svelte action: the editor's lifetime is tied to its host element. */
-  function mountEditor(node: HTMLElement, tabId: string) {
-    const tab = tabs.tabs.find((t) => t.id === tabId);
+  function mountEditor(node: HTMLElement, uid: string) {
+    const find = () => tabs.tabs.find((t) => t.uid === uid);
+    const tab = find();
     if (!tab) return;
+    // Read afresh each time: a document's id changes on Save As, and the
+    // editor outlives that.
+    const currentId = (): string => find()?.id ?? '';
 
     const handle = createEditor({
       parent: node,
@@ -74,23 +75,26 @@
       dir: tab.dirPath,
       fileName: tab.fileName,
       readOnly: tab.readonly,
+      // A new document is there to be written in; a file is there to be read.
+      readerMode: tab.path !== null,
       sourceMode: settings.value.editorMode === 'source',
       spellcheck: settings.value.spellcheck,
       onChange: (content, meta) => {
-        tabs.setContent(tabId, content, meta.userInitiated);
-        scheduleOutlineUpdate(tabId);
+        tabs.setContent(currentId(), content, meta.userInitiated);
+        scheduleOutlineUpdate(currentId());
         onActivity();
       },
       onSelectionChange: () => {
-        updateActiveOutlineOnly(tabId);
+        updateActiveOutlineOnly(currentId());
         onActivity();
       },
-      onStructureChange: () => scheduleOutlineUpdate(tabId),
-      onViewportChange: () => updateActiveOutlineOnly(tabId),
-      onLinkClick: (href) => onLinkClick(href),
+      onStructureChange: () => scheduleOutlineUpdate(currentId()),
+      onViewportChange: () => updateActiveOutlineOnly(currentId()),
+      onLinkClick: (href) => onLinkClick(href, find()?.dirPath ?? ''),
       keymapHooks: { onFind, onSave, onToggleSource, onGoToHeading }
     });
 
+    const tabId = tab.id;
     tabs.registerHandle(tabId, handle);
 
     if (tab.cursor > 0) handle.setCursor(tab.cursor);
@@ -110,7 +114,7 @@
 
     return {
       destroy(): void {
-        tabs.unregisterHandle(tabId);
+        tabs.unregisterHandle(handle);
       }
     };
   }
@@ -121,10 +125,10 @@
     const tab = shown;
     if (!tab) return;
     if (!tab.loaded) {
-      void tabs.ensureLoaded(tab.id);
+      if (!tab.loadError) void tabs.ensureLoaded(tab.id);
       return;
     }
-    if (!opened.includes(tab.id)) opened = [...opened, tab.id];
+    if (!opened.includes(tab.uid)) opened = [...opened, tab.uid];
   });
 
   /**
@@ -151,11 +155,11 @@
     // A tab restored from the last session is only a path until now. Reading
     // it flips `loaded`, which brings this effect back with a document.
     if (!active.loaded) {
-      void tabs.ensureLoaded(active.id);
+      if (!active.loadError) void tabs.ensureLoaded(active.id);
       return;
     }
 
-    if (!opened.includes(active.id)) opened = [...opened, active.id];
+    if (!opened.includes(active.uid)) opened = [...opened, active.uid];
 
     const handle = tabs.handleOf(active.id);
     if (!handle) return;
@@ -168,12 +172,12 @@
   });
 </script>
 
-{#each tabs.entriesIn(pane) as entry (entry.tab.id)}
-  {#if opened.includes(entry.tab.id)}
+{#each tabs.entriesIn(pane) as entry (entry.tab.uid)}
+  {#if opened.includes(entry.tab.uid)}
     <div
       class="host"
       class:hidden={entry.index !== shownIndex}
-      use:mountEditor={entry.tab.id}
+      use:mountEditor={entry.tab.uid}
       data-tab={entry.tab.fileName}
     ></div>
   {/if}

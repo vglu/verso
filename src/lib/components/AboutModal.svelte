@@ -98,8 +98,13 @@
           />
         </svg>
         <span class="value">{APP_OWNER_EMAIL}</span>
-        <span class="hint">{copied ? t('about.copied') : t('about.copy')}</span>
+        <span class="hint" class:said={copied}>
+          {copied ? t('about.copied') : t('about.copy')}
+        </span>
       </button>
+      <!-- In the page before there is anything to say: a live region that
+           arrives together with its text is often not read out. -->
+      <span class="announce" role="status">{copied ? t('about.copied') : ''}</span>
     </div>
 
     <div class="legal">
@@ -159,7 +164,6 @@
     font-family: var(--font-mono);
     font-size: 11px;
     color: var(--fg-muted);
-    cursor: help;
     flex-shrink: 0;
   }
 
@@ -244,8 +248,18 @@
     }
   }
 
-  .row:focus-visible .hint {
+  .row:focus-visible .hint,
+  .row .hint.said {
     opacity: 1;
+  }
+
+  .announce {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .legal {

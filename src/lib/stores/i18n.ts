@@ -24,6 +24,7 @@ const en: Dict = {
   'menu.save': 'Save',
   'menu.saveAs': 'Save As…',
   'menu.closeTab': 'Close Tab',
+  'menu.quit': 'Quit',
   'menu.exportHtml': 'Export as HTML…',
   'menu.print': 'Print…',
   'menu.find': 'Find…',
@@ -42,6 +43,16 @@ const en: Dict = {
   'format.json': 'Format JSON',
   'format.jsonMinify': 'Minify JSON',
   'format.csvTable': 'CSV to a Markdown table',
+  'export.incomplete':
+    'Exported, but not everything is in it: pictures not read — {images}, diagrams not drawn — {diagrams}',
+  'error.draft': 'The crash-recovery draft could not be written. Save your work.',
+  'common.close': 'Close',
+  'common.dismiss': 'Dismiss',
+  'common.resize': 'Resize panel',
+  'common.unsaved': 'Unsaved changes',
+  'task.done': 'Task done',
+  'task.open': 'Task not done',
+  'format.readonly': 'Turn off Reading Mode to format this document',
   'format.none': 'Nothing here to format',
   'format.done': 'Formatted: {what}',
   'menu.zoomIn': 'Zoom In',
@@ -96,8 +107,17 @@ const en: Dict = {
   'sidebar.emptyTree': 'No Markdown files in this folder',
   'sidebar.noOutline': 'No headings in this document',
   'tab.untitled': 'Untitled',
-  'status.words': 'words',
-  'status.chars': 'chars',
+  'status.words.one': '{count} word',
+  'status.words.few': '{count} words',
+  'status.words.many': '{count} words',
+  'status.words.other': '{count} words',
+  'status.chars.one': '{count} char',
+  'status.chars.few': '{count} chars',
+  'status.chars.many': '{count} chars',
+  'status.chars.other': '{count} chars',
+  'fold.section': 'Fold section',
+  'fold.unfoldSection': 'Unfold section',
+  'fold.placeholder': 'Unfold hidden text',
   'status.line': 'Ln',
   'status.col': 'Col',
   'status.readonly': 'read-only',
@@ -115,6 +135,9 @@ const en: Dict = {
   'conflict.reload': 'Reload from disk',
   'conflict.keepMine': 'Keep my version',
   'conflict.deleted': 'This file was deleted outside the app',
+  'conflict.unreadable': 'This file could not be read',
+  'conflict.retry': 'Try again',
+  'save.targetOpen': '{name} is open with unsaved changes. Save or close it first.',
   'recovery.title': 'Unsaved changes were recovered',
   'recovery.untitled': 'a document that was never saved',
   'recovery.restore': 'Restore',
@@ -138,6 +161,24 @@ const en: Dict = {
   'settings.themeDark': 'Dark',
   'settings.themeSystem': 'System',
   'settings.spellcheck': 'Check spelling',
+  'settings.langSystem': 'System',
+  'settings.groupAppearance': 'Appearance',
+  'settings.groupSaving': 'Editing and saving',
+  'settings.groupWindow': 'Window',
+  'settings.pluginsLocation': 'Plugins folder',
+  'plugin.folderFailed': 'The plugins folder could not be read',
+  'plugin.brokenList': 'Plugins that could not be used',
+  'plugin.broken.noManifest': 'No manifest.json in this folder',
+  'plugin.broken.badManifest': 'manifest.json is not a valid manifest',
+  'plugin.broken.badId': 'The id may only use a-z, 0-9, "-" and "_"',
+  'plugin.broken.duplicateId': 'Another plugin already uses this id',
+  'plugin.broken.entryMissing': 'The entry file is missing',
+  'plugin.broken.entryOutside': 'The entry file is outside the plugin folder',
+  'plugin.broken.tooLarge': 'The entry file is larger than 512 KB',
+  'plugin.broken.unreadable': 'A file could not be read',
+  'plugin.failure.load': 'Failed to load',
+  'plugin.failure.timeout': 'Took too long and was stopped',
+  'plugin.failure.worker': 'The plugin sandbox stopped. Switch a plugin off and on to restart it',
   'settings.plugins': 'Plugins',
   'settings.pluginsFolder': 'Open folder',
   'settings.pluginsEmpty':
@@ -169,6 +210,7 @@ const en: Dict = {
   'about.versionHint': 'Installed version',
   'about.open': 'About',
   'toolbar.label': 'Formatting',
+  'toolbar.more': 'More commands',
   'toolbar.new': 'New file',
   'toolbar.open': 'Open file',
   'toolbar.save': 'Save',
@@ -204,7 +246,10 @@ const en: Dict = {
   'fence.copy': 'Copy',
   'fence.copied': 'Copied',
   'fence.copyTitle': 'Copy code block',
-  'fence.langTitle': 'Click to change the language'
+  'fence.langTitle': 'Click to change the language',
+  'table.cell': 'Table cell, row {row}, column {col}',
+  'table.addColumn': 'Add column to the right',
+  'table.deleteColumn': 'Delete column'
 };
 
 const uk: Dict = {
@@ -224,6 +269,7 @@ const uk: Dict = {
   'menu.save': 'Зберегти',
   'menu.saveAs': 'Зберегти як…',
   'menu.closeTab': 'Закрити вкладку',
+  'menu.quit': 'Вийти',
   'menu.exportHtml': 'Експорт у HTML…',
   'menu.print': 'Друк…',
   'menu.find': 'Знайти…',
@@ -242,6 +288,16 @@ const uk: Dict = {
   'format.json': 'Форматувати JSON',
   'format.jsonMinify': 'Стиснути JSON',
   'format.csvTable': 'CSV у таблицю Markdown',
+  'export.incomplete':
+    'Експортовано, але не повністю: картинок не прочитано — {images}, діаграм не намальовано — {diagrams}',
+  'error.draft': 'Не вдалося записати чернетку для відновлення. Збережіть роботу.',
+  'common.close': 'Закрити',
+  'common.dismiss': 'Прибрати',
+  'common.resize': 'Змінити ширину панелі',
+  'common.unsaved': 'Незбережені зміни',
+  'task.done': 'Завдання виконано',
+  'task.open': 'Завдання не виконано',
+  'format.readonly': 'Щоб відформатувати документ, вимкніть режим читання',
   'format.none': 'Для цього файлу форматування немає',
   'format.done': 'Відформатовано: {what}',
   'menu.zoomIn': 'Збільшити',
@@ -296,8 +352,17 @@ const uk: Dict = {
   'sidebar.emptyTree': 'У цій теці немає файлів Markdown',
   'sidebar.noOutline': 'У документі немає заголовків',
   'tab.untitled': 'Без назви',
-  'status.words': 'слів',
-  'status.chars': 'символів',
+  'status.words.one': '{count} слово',
+  'status.words.few': '{count} слова',
+  'status.words.many': '{count} слів',
+  'status.words.other': '{count} слова',
+  'status.chars.one': '{count} символ',
+  'status.chars.few': '{count} символи',
+  'status.chars.many': '{count} символів',
+  'status.chars.other': '{count} символу',
+  'fold.section': 'Згорнути розділ',
+  'fold.unfoldSection': 'Розгорнути розділ',
+  'fold.placeholder': 'Розгорнути прихований текст',
   'status.line': 'Ряд',
   'status.col': 'Кол',
   'status.readonly': 'лише читання',
@@ -315,6 +380,10 @@ const uk: Dict = {
   'conflict.reload': 'Перечитати з диска',
   'conflict.keepMine': 'Лишити моє',
   'conflict.deleted': 'Файл видалено поза програмою',
+  'conflict.unreadable': 'Не вдалося прочитати файл',
+  'conflict.retry': 'Спробувати ще раз',
+  'save.targetOpen':
+    '«{name}» відкрито з незбереженими змінами. Спершу збережіть або закрийте його.',
   'recovery.title': 'Відновлено незбережені зміни',
   'recovery.untitled': 'документ, який жодного разу не зберігали',
   'recovery.restore': 'Відновити',
@@ -338,6 +407,25 @@ const uk: Dict = {
   'settings.themeDark': 'Темна',
   'settings.themeSystem': 'Системна',
   'settings.spellcheck': 'Перевіряти орфографію',
+  'settings.langSystem': 'Системна',
+  'settings.groupAppearance': 'Вигляд',
+  'settings.groupSaving': 'Редагування та збереження',
+  'settings.groupWindow': 'Вікно',
+  'settings.pluginsLocation': 'Тека плагінів',
+  'plugin.folderFailed': 'Не вдалося прочитати теку плагінів',
+  'plugin.brokenList': 'Плагіни, які не вдалося використати',
+  'plugin.broken.noManifest': 'У теці немає manifest.json',
+  'plugin.broken.badManifest': 'manifest.json не є коректним маніфестом',
+  'plugin.broken.badId': 'В id дозволені лише a-z, 0-9, «-» і «_»',
+  'plugin.broken.duplicateId': 'Інший плагін уже має цей id',
+  'plugin.broken.entryMissing': 'Немає файлу входу',
+  'plugin.broken.entryOutside': 'Файл входу лежить поза текою плагіна',
+  'plugin.broken.tooLarge': 'Файл входу більший за 512 КБ',
+  'plugin.broken.unreadable': 'Не вдалося прочитати файл',
+  'plugin.failure.load': 'Не вдалося завантажити',
+  'plugin.failure.timeout': 'Працював задовго і його зупинено',
+  'plugin.failure.worker':
+    'Пісочниця плагінів зупинилася. Вимкніть і ввімкніть плагін, щоб перезапустити',
   'settings.plugins': 'Плагіни',
   'settings.pluginsFolder': 'Відкрити теку',
   'settings.pluginsEmpty':
@@ -369,6 +457,7 @@ const uk: Dict = {
   'about.versionHint': 'Встановлена версія',
   'about.open': 'Про програму',
   'toolbar.label': 'Форматування',
+  'toolbar.more': 'Інші команди',
   'toolbar.new': 'Новий файл',
   'toolbar.open': 'Відкрити файл',
   'toolbar.save': 'Зберегти',
@@ -404,7 +493,10 @@ const uk: Dict = {
   'fence.copy': 'Копіювати',
   'fence.copied': 'Скопійовано',
   'fence.copyTitle': 'Копіювати блок коду',
-  'fence.langTitle': 'Натисніть, щоб змінити мову'
+  'fence.langTitle': 'Натисніть, щоб змінити мову',
+  'table.cell': 'Комірка таблиці, рядок {row}, стовпець {col}',
+  'table.addColumn': 'Додати стовпець праворуч',
+  'table.deleteColumn': 'Видалити стовпець'
 };
 
 const dicts: Record<'uk' | 'en', Dict> = { uk, en };
@@ -425,6 +517,20 @@ export function getLang(): 'uk' | 'en' {
   return current;
 }
 
+/** The locale numbers and plurals are written in, which follows the words. */
+const LOCALES = { en: 'en-US', uk: 'uk-UA' } as const;
+
+/**
+ * Translate a counted phrase: the plural form the language wants for this
+ * number, with the number written the way the language writes it. Keys are
+ * `key.one`, `key.few`, `key.many` and `key.other`.
+ */
+export function tn(key: string, count: number): string {
+  const locale = LOCALES[current];
+  const form = new Intl.PluralRules(locale).select(count);
+  return t(`${key}.${form}`, { count: new Intl.NumberFormat(locale).format(count) });
+}
+
 /**
  * Labels for the native menu, keyed by the ids Rust builds it from.
  *
@@ -440,6 +546,7 @@ export function menuLabels(): Record<string, string> {
     'save',
     'saveAs',
     'closeTab',
+    'quit',
     'find',
     'goToHeading',
     'goToLine',
@@ -471,7 +578,8 @@ export function t(key: string, vars?: Record<string, string>): string {
   const dict = dicts[current];
   let out = dict[key] ?? en[key] ?? key;
   if (vars) {
-    for (const [k, v] of Object.entries(vars)) out = out.replace(`{${k}}`, v);
+    // A function, so that `$$` or `$&` in a file name stays what it is.
+    for (const [k, v] of Object.entries(vars)) out = out.replace(`{${k}}`, () => v);
   }
   return out;
 }

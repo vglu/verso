@@ -59,7 +59,8 @@ export function isDelimiterRow(line: string): boolean {
   return cells.length > 0 && cells.every((c) => DELIMITER_CELL.test(c));
 }
 
-function alignOf(cell: string): CellAlign {
+/** The alignment one cell of a delimiter row asks for. */
+export function alignOf(cell: string): CellAlign {
   const left = cell.startsWith(':');
   const right = cell.endsWith(':');
   if (left && right) return 'center';

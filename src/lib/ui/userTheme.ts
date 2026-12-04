@@ -15,6 +15,10 @@ import { readTheme } from '../ipc/commands';
 
 const ELEMENT_ID = 'verso-user-theme';
 
+export function hasUserTheme(): boolean {
+  return document.getElementById(ELEMENT_ID) !== null;
+}
+
 export function clearUserTheme(): void {
   document.getElementById(ELEMENT_ID)?.remove();
 }

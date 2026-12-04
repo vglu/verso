@@ -61,6 +61,12 @@ pub fn build_with<R: Runtime>(app: &AppHandle<R>, l: &Labels) -> tauri::Result<M
         .accelerator("CmdOrCtrl+Shift+P")
         .build(app)?;
 
+    // Our own item, not the predefined one: that one ends the process loop
+    // directly, and the window is never asked about unsaved documents.
+    let quit = MenuItemBuilder::with_id("quit", label(l, "quit", "Quit"))
+        .accelerator("CmdOrCtrl+Q")
+        .build(app)?;
+
     let file = SubmenuBuilder::new(app, label(l, "menu.file", "File"))
         .item(&new_file)
         .separator()
@@ -75,7 +81,7 @@ pub fn build_with<R: Runtime>(app: &AppHandle<R>, l: &Labels) -> tauri::Result<M
         .separator()
         .item(&close_tab)
         .separator()
-        .item(&PredefinedMenuItem::quit(app, None)?)
+        .item(&quit)
         .build()?;
 
     let find = MenuItemBuilder::with_id("find", label(l, "find", "Find…"))

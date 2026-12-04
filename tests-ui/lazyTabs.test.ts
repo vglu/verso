@@ -143,24 +143,28 @@ describe('reading it when it is finally opened', () => {
     });
   });
 
-  it('ignores a draft older than the file', async () => {
+  it('offers a draft older than the file too: a pull moves the date, not the typing', async () => {
     files.set('C:/notes/a.md', { content: 'on disk', mtimeMs: 300 });
-    drafts.set('doc-Cnotesamd', { content: 'stale', savedAtMs: 200 });
+    drafts.set('doc-Cnotesamd', { content: 'typed earlier', savedAtMs: 200 });
     tabs.addRestored('C:/notes/a.md', 0, anchor);
 
     await tabs.ensureLoaded(tabs.tabs[0]!.id);
 
-    expect(tabs.tabs[0]).toMatchObject({ content: 'on disk', dirty: false, recovered: null });
+    expect(tabs.tabs[0]).toMatchObject({
+      content: 'typed earlier',
+      dirty: true,
+      recovered: { savedAtMs: 200, onDisk: 'on disk' }
+    });
   });
 
-  it('marks a file that is no longer there instead of dropping the tab', async () => {
+  it('keeps the tab of a file that is no longer there, unread so it cannot be saved over', async () => {
     tabs.addRestored('C:/notes/gone.md', 0, anchor);
 
     const ok = await tabs.ensureLoaded(tabs.tabs[0]!.id);
 
     expect(ok).toBe(false);
     expect(tabs.tabs).toHaveLength(1);
-    expect(tabs.tabs[0]).toMatchObject({ external: 'removed', loaded: true });
+    expect(tabs.tabs[0]).toMatchObject({ loadError: true, loaded: false });
   });
 });
 

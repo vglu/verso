@@ -35,10 +35,10 @@ export function snapshotSession(): SessionState {
     splitRatio: workspace.splitRatio,
     previewPane: tabs.previewPane,
     sidebar: {
-      visible: workspace.sidebarVisible,
+      visible: workspace.preferredPanels.sidebar,
       panel: 'files',
       width: workspace.width,
-      outlineVisible: workspace.outlineVisible,
+      outlineVisible: workspace.preferredPanels.outline,
       outlineWidth: workspace.outlineWidth
     },
     treeRoot: workspace.treeRoot
@@ -91,8 +91,11 @@ export async function restoreSession({
   const state = await sessionLoad().catch(() => null);
   if (!state) return { opened: 0, activeIndex: -1 };
 
+  const narrow = workspace.overlayMode;
+  workspace.setOverlayMode(false);
   workspace.sidebarVisible = state.sidebar?.visible ?? true;
   workspace.outlineVisible = state.sidebar?.outlineVisible ?? true;
+  workspace.setOverlayMode(narrow);
   if (state.sidebar?.width) workspace.setWidth(state.sidebar.width);
   if (state.sidebar?.outlineWidth) workspace.setOutlineWidth(state.sidebar.outlineWidth);
 
@@ -122,9 +125,7 @@ export async function restoreSession({
   // The page beside the text has no tabs of its own, so it has to be restored
   // before the check below, which asks whether the right half holds anything.
   if (state.previewPane === 1 && opened > 0) {
-    tabs.split = true;
-    tabs.previewPane = 1;
-    tabs.focusedPane = 0;
+    tabs.giveRightHalfToPage();
     if (state.splitRatio) workspace.setSplitRatio(state.splitRatio);
   } else if (state.split && tabs.hasTabsIn(1)) {
     tabs.split = true;

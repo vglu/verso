@@ -36,6 +36,7 @@ const { settings } = await import('../src/lib/stores/settings.svelte');
 function openTab(path: string): string {
   const id = `doc-${path}`;
   tabs.tabs.push({
+    uid: id,
     id,
     path,
     fileName: path.split('/').pop() ?? path,
@@ -48,6 +49,7 @@ function openTab(path: string): string {
     trailingNewline: true,
     dirty: false,
     loaded: true,
+    loadError: false,
     readonly: false,
     readonlyReason: null,
     external: 'none',

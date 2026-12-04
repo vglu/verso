@@ -1,4 +1,11 @@
+<script module lang="ts">
+  /** The entrance is for the first screen at launch; closing the last tab with
+      Ctrl+W is not an occasion. */
+  let greeted = false;
+</script>
+
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { t } from '../stores/i18n';
   import { tip } from '../ui/tooltip';
 
@@ -12,13 +19,18 @@
 
   const { recent = [], onNewFile, onOpenFile, onOpenFolder, onOpenRecent }: Props = $props();
 
+  const stagger = !greeted;
+  onMount(() => {
+    greeted = true;
+  });
+
   function baseName(p: string): string {
     const parts = p.split(/[\\/]/);
     return parts[parts.length - 1] ?? p;
   }
 </script>
 
-<div class="empty stagger">
+<div class="empty" class:stagger>
   <svg class="glyph" viewBox="0 0 48 48" fill="none" aria-hidden="true">
     <rect x="9" y="5" width="30" height="38" rx="4" stroke="currentColor" stroke-width="2" />
     <path
@@ -44,7 +56,7 @@
       {#each recent.slice(0, 5) as path (path)}
         <button class="recent-item" onclick={() => onOpenRecent?.(path)} use:tip={path}>
           <span class="recent-name">{baseName(path)}</span>
-          <span class="recent-path">{path}</span>
+          <span class="recent-path"><bdi dir="ltr">{path}</bdi></span>
         </button>
       {/each}
     </div>
@@ -58,7 +70,9 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    /* `safe`: in a short window the top stays reachable by scrolling. */
+    justify-content: safe center;
+    overflow: auto;
     gap: var(--sp-3);
     padding: var(--sp-6);
     user-select: none;
@@ -85,7 +99,14 @@
     color: var(--fg-muted);
   }
 
+  .empty > :global(*) {
+    flex-shrink: 0;
+  }
+
   .actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
     display: flex;
     gap: var(--sp-2);
     margin-top: var(--sp-3);
@@ -132,6 +153,10 @@
   }
 
   .recent-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 13px;
     color: var(--fg-ui);
   }

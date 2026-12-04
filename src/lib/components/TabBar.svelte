@@ -6,6 +6,8 @@
   import { flipMotion } from '../ui/motion';
   import { scrollFade } from '../ui/scrollFade';
   import { tip } from '../ui/tooltip';
+  import { splitName, tabHints } from '../ui/tabLabel';
+  import { startTabDrag } from '../ui/tabDrag';
   import ContextMenu, { type ContextItem } from './ContextMenu.svelte';
 
   interface Props {
@@ -19,6 +21,8 @@
   const { pane, onCloseTab, onCloseTabs }: Props = $props();
 
   const entries = $derived(tabs.entriesIn(pane));
+  // Over every tab, not this strip's: twins in the two halves are twins too.
+  const hints = $derived(tabHints(tabs.tabs));
   /** What this strip shows as current — its own, whether focused or not. */
   const currentIndex = $derived(tabs.activeIndexIn(pane));
 
@@ -59,8 +63,16 @@
 
     const items: ContextItem[] = [
       { label: t('tab.close'), onSelect: () => onCloseTab(index) },
-      { label: t('tab.closeOthers'), onSelect: () => onCloseTabs(ids(tabs.othersThan(index))) },
-      { label: t('tab.closeRight'), onSelect: () => onCloseTabs(ids(tabs.rightOf(index))) },
+      {
+        label: t('tab.closeOthers'),
+        onSelect: () => onCloseTabs(ids(tabs.othersThan(index))),
+        disabled: tabs.othersThan(index).length === 0
+      },
+      {
+        label: t('tab.closeRight'),
+        onSelect: () => onCloseTabs(ids(tabs.rightOf(index))),
+        disabled: tabs.rightOf(index).length === 0
+      },
       {
         label: t('tab.closeAll'),
         onSelect: () => onCloseTabs(ids(tabs.tabs.map((_, i) => i)))
@@ -68,9 +80,17 @@
       {
         label: pane === 0 ? t('tab.toRight') : t('tab.toLeft'),
         onSelect: () => tabs.moveToPane(index, pane === 0 ? 1 : 0),
-        divider: true
+        divider: true,
+        // The rendered half takes no tabs.
+        disabled: tabs.previewPane === (pane === 0 ? 1 : 0)
       },
-      { label: t('tab.save'), onSelect: () => void tabs.save(index), divider: true },
+      {
+        label: t('tab.save'),
+        onSelect: () => void tabs.save(index),
+        divider: true,
+        // A file that already matches the disk has nothing to write.
+        disabled: !tab.dirty && Boolean(tab.path)
+      },
       { label: t('tab.saveAs'), onSelect: () => void tabs.saveAs(index) }
     ];
 
@@ -113,6 +133,20 @@
    * is what a tablist is supposed to do.
    */
   function onTabKeydown(event: KeyboardEvent, index: number): void {
+    // Keys pressed on the close button inside the tab are its own.
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Delete') {
+      event.preventDefault();
+      onCloseTab(index);
+      return;
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      const target = entries[event.key === 'Home' ? 0 : entries.length - 1];
+      if (target) tabs.activate(target.index);
+      focusActiveTab(event.currentTarget as HTMLElement);
+      return;
+    }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       tabs.activate(index);
@@ -134,16 +168,9 @@
     next?.focus();
   }
 
-  /**
-   * A tab is draggable so it can be thrown into the other half of the window.
-   *
-   * The payload is a private type rather than text: a tab dropped on the
-   * document, on the tree, or outside the window must do nothing at all, and
-   * `text/plain` would make it look like something to insert.
-   */
-  function onDragStart(event: DragEvent, id: string): void {
-    event.dataTransfer?.setData('application/x-verso-tab', id);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  /** The name read out: all of it, wherever the eye sees an ellipsis. */
+  function spoken(name: string, hint: string | undefined, dirty: boolean): string {
+    return [name, hint, dirty ? t('common.unsaved') : undefined].filter(Boolean).join(', ');
   }
 
   function onWheel(event: WheelEvent): void {
@@ -166,31 +193,43 @@
       use:scrollFade
     >
       {#each entries as { tab, index } (tab.id)}
+        {@const label = splitName(tab.fileName)}
+        {@const hint = hints.get(tab.id)}
         <div
           class="tab"
           class:active={index === currentIndex}
           role="tab"
           tabindex={index === currentIndex ? 0 : -1}
           aria-selected={index === currentIndex}
+          aria-label={spoken(tab.fileName, hint, tab.dirty)}
+          class:twin={hint}
           animate:flip={flipMotion()}
           use:tip={tab.path ?? tab.fileName}
-          draggable="true"
-          ondragstart={(e) => onDragStart(e, tab.id)}
+          onpointerdown={(e) => startTabDrag(e, tab.id)}
           onclick={() => tabs.activate(index)}
           onauxclick={(e) => onAuxClick(e, index)}
           oncontextmenu={(e) => openTabMenu(e, index)}
           onkeydown={(e) => onTabKeydown(e, index)}
         >
-          <span class="name">{tab.fileName}</span>
+          <!-- No spaces between these: the two halves are one word. -->
+          <span class="name"
+            ><span class="head">{label.head}</span><span class="tail">{label.tail}</span></span
+          >
+          {#if hint}<span class="hint">{hint}</span>{/if}
 
           <!-- The unsaved dot and the close button share one cell: they
              cross-fade instead of swapping, so nothing shifts on hover. -->
           <span class="affordance" class:dirty={tab.dirty}>
-            <span class="dot" aria-label="Unsaved changes"></span>
+            <span
+              class="dot"
+              role={tab.dirty ? 'img' : undefined}
+              aria-label={tab.dirty ? t('common.unsaved') : undefined}
+            ></span>
 
             <button
               class="close"
-              aria-label="Close tab"
+              aria-label={t('menu.closeTab')}
+              tabindex="-1"
               onclick={(e) => {
                 e.stopPropagation();
                 onCloseTab(index);
@@ -253,16 +292,56 @@
     }
   }
 
+  /* Instant: tabs are switched from the keyboard, and the document under
+     them swaps instantly too. */
   .tab.active {
     background: var(--bg);
     color: var(--fg-ui);
+    transition: none;
   }
 
+  /* The strip scrolls and fades at its edges: an outer ring gets clipped. */
+  .tab:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tab.twin {
+    max-width: 260px;
+  }
+
+  /* Truncated in the middle: the head gives way, the end stays. */
   .name {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    overflow: hidden;
+    white-space: pre;
+  }
+
+  .head {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tail {
+    flex-shrink: 0;
+  }
+
+  /* Gives way before the name does: it only has to tell two tabs apart. */
+  .hint {
+    flex: 0 1 auto;
+    min-width: 3em;
+    max-width: 90px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--fg-faint);
+    font-size: 11px;
+  }
+
+  .tab:global(.dragged) {
+    opacity: 0.5;
   }
 
   .affordance {

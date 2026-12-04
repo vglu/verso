@@ -5,6 +5,9 @@
  */
 
 :root {
+  /* Native controls — selects, checkboxes, spinners — follow the theme. */
+  color-scheme: light;
+
   /* — Surfaces — */
   --bg: #ffffff;
   --bg-app: #f7f7f5;
@@ -18,13 +21,15 @@
   /* — Text — */
   --fg: #1f2328;
   --fg-ui: #3a3f45;
-  --fg-muted: #6e747c;
-  --fg-faint: #9aa0a8;
+  --fg-muted: #5f656d;
+  --fg-faint: #737982;
 
   /* — Accent — */
   --accent: #4a72d4;
   --accent-hover: #3a5fc0;
   --accent-soft: rgba(74, 114, 212, 0.12);
+  /* Text standing on the accent colour. */
+  --on-accent: #ffffff;
 
   /* — Utility — */
   --border: rgba(0, 0, 0, 0.09);
@@ -141,12 +146,14 @@
   :root {
     /* Colour and opacity keep transitioning — they explain what changed.
        What goes is the movement, which is what actually causes discomfort. */
-    --enter-shift: 0px;
-    --enter-scale: 1;
-    --press-scale: 1;
-    --press-scale-icon: 1;
-    --press-scale-row: 1;
-    --t-press: 0ms;
+    /* Important: a user theme is loaded after this file, and must not be able
+       to switch movement back on for someone who asked for none. */
+    --enter-shift: 0px !important;
+    --enter-scale: 1 !important;
+    --press-scale: 1 !important;
+    --press-scale-icon: 1 !important;
+    --press-scale-row: 1 !important;
+    --t-press: 0ms !important;
   }
 }
 

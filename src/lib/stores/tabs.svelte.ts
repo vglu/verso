@@ -1,69 +1,29 @@
 /**
- * Open documents. This store owns everything about a tab except the editor
- * itself: CodeMirror instances are kept in a plain Map outside the reactive
- * state, because wrapping an EditorView in a Svelte proxy breaks it.
+ * The open documents: which there are, where each is shown and which editor
+ * shows it.
+ *
+ * CodeMirror instances are kept in a plain Map outside the reactive state,
+ * because wrapping an EditorView in a Svelte proxy breaks it.
+ *
+ * What happens *to* a document — reading, editing, saving, drafts, changes on
+ * disk — is `documentLifecycle.ts`. This store passes intents to it by index
+ * or id, the way the chrome holds them.
  */
-import {
-  draftDelete,
-  draftGet,
-  draftSave,
-  readFile,
-  saveFile,
-  statFile,
-  watchPaths
-} from '../ipc/commands';
-import { isAppError, type AppError, type Encoding, type Eol, type FileMeta } from '../ipc/types';
-import { pickSaveTarget } from '../ipc/dialogs';
+import { draftGet, readFile, statFile, watchPaths } from '../ipc/commands';
+import { isAppError, type AppError, type DraftInfo } from '../ipc/types';
 import type { EditorHandle, ScrollAnchor } from '../editor/createEditor';
 import { settings } from './settings.svelte';
-import { baseName, dirName } from '../editor/pathUtil';
-import { createDraftQueue } from './draftQueue';
+import { baseName, dirName, pathKey } from '../editor/pathUtil';
+import {
+  createDocumentLifecycle,
+  unreadDocument,
+  untitledDocument,
+  type PaneId,
+  type Tab
+} from './documentLifecycle';
 import { t } from './i18n';
 
-export type ExternalState = 'none' | 'modified' | 'removed';
-
-/**
- * Which half of the window a document is in.
- *
- * There is one list of open documents, not two: everything that acts on a
- * document — saving, watching, drafts, reloading — is indifferent to where it
- * is being shown, and splitting that list in two would have meant splitting
- * all of it. A pane is a property of a tab, and the second pane exists only
- * while `split` is true.
- */
-export type PaneId = 0 | 1;
-
-export interface Tab {
-  id: string;
-  path: string | null;
-  fileName: string;
-  dirPath: string;
-  content: string;
-  baseMtimeMs: number | null;
-  encoding: Encoding;
-  eol: Eol;
-  mixedEol: boolean;
-  trailingNewline: boolean;
-  dirty: boolean;
-  /**
-   * Whether the file behind this tab has actually been read.
-   *
-   * A restored session is a list of paths, not a list of documents: reading
-   * all of them before the window settles costs an IPC round trip, an encoding
-   * pass and a per-line ending scan each, for documents nobody has looked at
-   * yet. A tab is read the first time it is shown.
-   */
-  loaded: boolean;
-  readonly: boolean;
-  readonlyReason: string | null;
-  external: ExternalState;
-  /** Set when the buffer came from a recovered draft rather than the file. */
-  recovered: { savedAtMs: number; onDisk: string } | null;
-  cursor: number;
-  /** Where the reader was, as a place in the text rather than a pixel count. */
-  scroll: ScrollAnchor;
-  pane: PaneId;
-}
+export type { ExternalState, PaneId, Tab } from './documentLifecycle';
 
 /**
  * Editor handles live outside reactive state on purpose (see file header).
@@ -77,31 +37,6 @@ export interface Tab {
 const handles = new Map<string, EditorHandle>();
 
 let untitledCounter = 0;
-let unreadCounter = 0;
-
-function tabFromMeta(meta: FileMeta, content: string, pane: PaneId): Tab {
-  return {
-    id: meta.docId,
-    path: meta.path,
-    fileName: meta.fileName,
-    dirPath: meta.dirPath,
-    content,
-    baseMtimeMs: meta.mtimeMs,
-    encoding: meta.encoding,
-    eol: meta.eol,
-    mixedEol: meta.mixedEol,
-    trailingNewline: meta.trailingNewline,
-    dirty: false,
-    loaded: true,
-    readonly: meta.readonly,
-    readonlyReason: meta.readonly ? 'permissions' : null,
-    external: 'none',
-    recovered: null,
-    cursor: 0,
-    scroll: { pos: 0, offset: 0 },
-    pane
-  };
-}
 
 class TabsStore {
   tabs = $state<Tab[]>([]);
@@ -130,24 +65,36 @@ class TabsStore {
   saving = $state(false);
   lastError = $state<string | null>(null);
 
-  /** Draft writes and their debounce; the rules are in draftQueue.ts. */
-  private drafts = createDraftQueue({
-    snapshot: (id) => {
-      const tab = this.tabs.find((t) => t.id === id);
-      if (!tab) return null;
-      return {
-        path: tab.path,
-        baseMtimeMs: tab.baseMtimeMs,
-        content: tab.content,
-        dirty: tab.dirty
-      };
+  /** Everything that changes a document goes through here. */
+  private lifecycle = createDocumentLifecycle({
+    documents: () => this.tabs,
+    indexOfPath: (path) => this.indexOfPath(path),
+    handle: (id) => handles.get(id),
+    rekey: (oldId, newId) => this.rekey(oldId, newId),
+    supersede: (tab) => {
+      handles.delete(tab.id);
+      this.close(this.tabs.indexOf(tab));
     },
-    write: draftSave,
-    delay: () => settings.value.autosaveDraftMs
+    pathsChanged: () => void this.syncWatchList(),
+    saving: (active) => {
+      this.saving = active;
+    },
+    fail: (error, path) => this.reportError(error, path),
+    warn: (message) => {
+      this.lastError = message;
+    }
   });
 
-  /** mtimes we produced ourselves — used to ignore our own watch events. */
-  private selfWrites = new Map<string, number>();
+  /**
+   * On while a quit is asking about unsaved documents; see the lifecycle.
+   */
+  get autosaveSuspended(): boolean {
+    return this.lifecycle.autosaveSuspended;
+  }
+
+  set autosaveSuspended(on: boolean) {
+    this.lifecycle.suspendAutosave(on);
+  }
 
   get activeIndex(): number {
     const id = this.currentIds[this.focusedPane];
@@ -220,6 +167,18 @@ class TabsStore {
       return;
     }
 
+    this.giveRightHalfToPage();
+  }
+
+  /**
+   * The page takes the right half, so every document moves to the left one: a
+   * tab left behind it would have neither a strip nor an editor, unsaved text
+   * and all.
+   */
+  giveRightHalfToPage(): void {
+    const keep = this.currentIds[this.focusedPane] ?? this.currentIds[0];
+    for (const tab of this.tabs) tab.pane = 0;
+    this.currentIds = [keep, null];
     this.split = true;
     this.previewPane = 1;
     this.focusedPane = 0;
@@ -262,7 +221,7 @@ class TabsStore {
   /** Send one document to the other half of the window. */
   moveToPane(index: number, pane: PaneId): void {
     const tab = this.tabs[index];
-    if (!tab || tab.pane === pane) return;
+    if (!tab || tab.pane === pane || this.previewPane === pane) return;
 
     const from = tab.pane;
     tab.pane = pane;
@@ -275,14 +234,19 @@ class TabsStore {
   /**
    * A document's id changes twice in its life: when a restored tab is finally
    * read, and when an untitled buffer is saved to a path. Both replace a
-   * provisional id with the real one — and a pane remembers what it is
-   * showing by id, so both have to be followed here or the pane goes blank
-   * while the document is right there.
+   * provisional id with the real one — and panes and editors are looked up
+   * by id, so both have to be followed here or the pane goes blank while the
+   * document is right there.
    */
-  private retargetPanes(oldId: string, newId: string): void {
+  private rekey(oldId: string, newId: string): void {
     if (oldId === newId) return;
     for (const pane of [0, 1] as PaneId[]) {
       if (this.currentIds[pane] === oldId) this.currentIds[pane] = newId;
+    }
+    const handle = handles.get(oldId);
+    if (handle) {
+      handles.delete(oldId);
+      handles.set(newId, handle);
     }
   }
 
@@ -327,7 +291,8 @@ class TabsStore {
   }
 
   registerHandle(id: string, handle: EditorHandle): void {
-    handles.get(id)?.destroy();
+    const previous = handles.get(id);
+    if (previous !== handle) previous?.destroy();
     handles.set(id, handle);
   }
 
@@ -335,14 +300,22 @@ class TabsStore {
    * Called when the host element unmounts. The view layer owns the editor's
    * lifetime — closing a tab removes the element, which lands here.
    */
-  unregisterHandle(id: string): void {
-    handles.get(id)?.destroy();
-    handles.delete(id);
+  unregisterHandle(handle: EditorHandle): void {
+    // By the handle itself, not by id: a document's id changes on Save As, and
+    // may by then belong to the editor of another tab.
+    for (const [id, value] of handles) {
+      if (value === handle) handles.delete(id);
+    }
+    handle.destroy();
   }
 
   indexOfPath(path: string): number {
-    const target = normalizePath(path);
-    return this.tabs.findIndex((t) => t.path && normalizePath(t.path) === target);
+    const target = pathKey(path);
+    return this.tabs.findIndex((t) => t.path && pathKey(t.path) === target);
+  }
+
+  private byId(id: string): Tab | undefined {
+    return this.tabs.find((t) => t.id === id);
   }
 
   // ---- opening ----
@@ -356,8 +329,14 @@ class TabsStore {
 
     try {
       const opened = await readFile(path);
-      const tab = tabFromMeta(opened.meta, opened.content, this.focusedPane);
-      await this.applyDraft(tab, opened.content, opened.meta.mtimeMs);
+      const tab = await this.lifecycle.fromFile(opened, this.focusedPane);
+
+      // Opened or restored by someone else while this read was running.
+      const meanwhile = this.indexOfPath(path);
+      if (meanwhile >= 0) {
+        if (options.activate !== false) this.activate(meanwhile);
+        return true;
+      }
 
       this.tabs.push(tab);
       if (options.activate !== false) this.activateLast();
@@ -370,101 +349,72 @@ class TabsStore {
     }
   }
 
-  /**
-   * A draft newer than the file means the app died with unsaved text in it.
-   *
-   * Shared by opening a file and by loading a restored tab, because both are
-   * the moment a document's text first comes into memory — and that is the
-   * moment the draft has to be noticed, or it is silently overwritten later.
-   */
-  private async applyDraft(tab: Tab, onDisk: string, mtimeMs: number): Promise<void> {
-    const draft = await draftGet(tab.id).catch(() => null);
-    if (!draft || draft.content === onDisk || draft.savedAtMs <= mtimeMs) return;
-
-    tab.content = draft.content;
-    tab.dirty = true;
-    // Say so. Opening a file and being handed different text without a word is
-    // the one thing an editor must never do, however well meant.
-    tab.recovered = { savedAtMs: draft.savedAtMs, onDisk };
-    // Re-persist it right away. Recovered text is still unsaved text, and until
-    // it is written again it exists only in memory — a second crash, or a
-    // cleanup pass that judges the draft stale, would take it for good.
-    this.scheduleDraft(tab);
-  }
-
-  /**
-   * A tab from a previous session: its path, and nothing else yet.
-   *
-   * The file is read when the tab is first shown. Restoring twelve documents
-   * eagerly meant twelve IPC round trips, twelve encoding passes and twelve
-   * per-line ending scans before the window was usable — all for documents
-   * behind tabs nobody had chosen.
-   */
+  /** A tab from a previous session; its file is read when it is first shown. */
   addRestored(path: string, cursor: number, scroll: ScrollAnchor, pane: PaneId = 0): void {
     if (this.indexOfPath(path) >= 0) return;
+    this.tabs.push(unreadDocument(path, cursor, scroll, pane));
+  }
 
-    unreadCounter += 1;
-    this.tabs.push({
-      // Provisional, and deliberately opaque: the real document id comes from
-      // the file when it is read. It must not be built out of the path —
-      // document ids end up in draft file names, and a path in one is a path
-      // in a file name. Nothing is keyed by this until the file is read: a tab
-      // with no content has no editor, and so no handle to move.
-      id: `unread-${unreadCounter}`,
-      path,
-      fileName: baseName(path),
-      dirPath: dirName(path),
-      content: '',
-      baseMtimeMs: null,
-      encoding: 'utf-8',
-      eol: 'lf',
-      mixedEol: false,
-      trailingNewline: true,
-      dirty: false,
-      loaded: false,
-      readonly: false,
-      readonlyReason: null,
-      external: 'none',
-      recovered: null,
-      cursor,
-      scroll,
-      pane
-    });
+  /** Read the file behind a restored tab, if it has not been read yet. */
+  ensureLoaded(id: string): Promise<boolean> {
+    const tab = this.byId(id);
+    return tab ? this.lifecycle.ensureLoaded(tab) : Promise.resolve(false);
+  }
+
+  /** Forget a failed read, so the next time the tab is shown it tries again. */
+  retryLoad(index: number): void {
+    const tab = this.tabs[index];
+    if (tab) this.lifecycle.retryLoad(tab);
   }
 
   /**
-   * Read the file behind a restored tab, if it has not been read yet.
+   * Put a recovered draft back on screen.
    *
-   * Returns false when the file could not be read — the tab stays, marked as
-   * missing, rather than vanishing without explanation.
+   * False means it could not be done, and the offer should stay where it is.
    */
-  async ensureLoaded(id: string): Promise<boolean> {
-    const tab = this.tabs.find((t) => t.id === id);
-    if (!tab) return false;
-    if (tab.loaded) return true;
-    if (!tab.path) return true;
-
-    const path = tab.path;
+  async restoreDraft(info: DraftInfo): Promise<boolean> {
+    if (this.restoring.has(info.docId)) return false;
+    this.restoring.add(info.docId);
     try {
-      const opened = await readFile(path);
-      const cursor = tab.cursor;
-      const scroll = tab.scroll;
-      const provisionalId = tab.id;
-
-      Object.assign(tab, tabFromMeta(opened.meta, opened.content, tab.pane));
-      this.retargetPanes(provisionalId, tab.id);
-      tab.cursor = cursor;
-      tab.scroll = scroll;
-      await this.applyDraft(tab, opened.content, opened.meta.mtimeMs);
-
-      void this.syncWatchList();
-      return true;
-    } catch (error) {
-      tab.loaded = true; // do not retry on every render
-      tab.external = 'removed';
-      this.reportError(error, path);
-      return false;
+      return await this.putBack(info);
+    } finally {
+      this.restoring.delete(info.docId);
     }
+  }
+
+  /** Drafts being restored right now, by document id. */
+  private restoring = new Set<string>();
+
+  private async putBack(info: DraftInfo): Promise<boolean> {
+    const draft = await draftGet(info.docId).catch(() => null);
+    if (!draft) return false;
+
+    // A draft with no path was a document that had never been saved. It comes
+    // back as itself — same id, so it keeps its own draft.
+    if (!info.path) {
+      const id = this.openUntitled('', info.docId, draft.content);
+      const tab = this.byId(id);
+      if (tab) this.lifecycle.markUnsaved(tab);
+      return true;
+    }
+
+    if (this.indexOfPath(info.path) < 0 && !(await this.openPath(info.path))) {
+      const stat = await statFile(info.path).catch(() => null);
+      // There, but unreadable: nothing may be put over it.
+      if (stat?.exists) return false;
+      this.lastError = null;
+      this.addRestored(info.path, 0, { pos: 0, offset: 0 }, this.focusedPane);
+      const orphan = this.tabs[this.indexOfPath(info.path)]!;
+      this.lifecycle.holdOrphan(orphan, info.docId, draft.content);
+      this.activate(this.indexOfPath(info.path));
+      return true;
+    }
+
+    const tab = this.tabs[this.indexOfPath(info.path)];
+    if (!tab || !(await this.ensureLoaded(tab.id))) return false;
+    this.lifecycle.putDraftText(tab, draft.content);
+    this.activate(this.tabs.indexOf(tab));
+    return true;
   }
 
   /**
@@ -478,27 +428,12 @@ class TabsStore {
   openUntitled(dirPath = '', id?: string, content = ''): string {
     untitledCounter += 1;
     const tabId = id ?? `untitled-${untitledCounter}-${Date.now()}`;
-    this.tabs.push({
-      id: tabId,
-      path: null,
-      fileName: this.nextUntitledName(),
-      dirPath,
-      content,
-      baseMtimeMs: null,
-      encoding: 'utf-8',
-      eol: 'lf',
-      mixedEol: false,
-      trailingNewline: true,
-      dirty: false,
-      loaded: true,
-      readonly: false,
-      readonlyReason: null,
-      external: 'none',
-      recovered: null,
-      cursor: 0,
-      scroll: { pos: 0, offset: 0 },
-      pane: this.focusedPane
-    });
+    this.tabs.push(
+      untitledDocument(
+        { id: tabId, fileName: this.nextUntitledName(), dirPath, content },
+        this.focusedPane
+      )
+    );
     this.activateLast();
     return tabId;
   }
@@ -519,14 +454,12 @@ class TabsStore {
     if (current) {
       const handle = handles.get(current.id);
       if (handle) {
-        current.cursor = handle.getCursor().pos;
-        current.scroll = handle.getScrollAnchor();
+        this.lifecycle.remember(current, handle.getCursor().pos, handle.getScrollAnchor());
       }
       // Leaving a document counts as a focus change: this is what
       // `onFocusChange` means in the editor people know it from.
-      if (settings.value.autosave === 'onFocusChange' && current.dirty) {
-        const from = this.tabs.indexOf(current);
-        if (from >= 0) void this.save(from);
+      if (settings.value.autosave === 'onFocusChange' && this.lifecycle.autosavable(current)) {
+        if (this.tabs.includes(current)) void this.lifecycle.save(current);
       }
     }
     this.activeIndex = index;
@@ -545,55 +478,12 @@ class TabsStore {
     this.activate(next.index);
   }
 
-  // ---- editing ----
+  // ---- editing and saving ----
 
-  /**
-   * Mirror the editor's content into the tab. `userInitiated: false` is used
-   * when the app itself rewrote the buffer (a reload from disk) — that must
-   * not mark the tab as having unsaved changes.
-   */
+  /** The editor's content moved on; `userInitiated: false` for our own rewrites. */
   setContent(id: string, content: string, userInitiated = true): void {
-    const tab = this.tabs.find((t) => t.id === id);
-    if (!tab) return;
-    tab.content = content;
-    if (!userInitiated) return;
-    tab.dirty = true;
-    this.scheduleDraft(tab);
-    this.scheduleAutosave(tab);
-  }
-
-  /**
-   * Autosave, when the reader has asked for it.
-   *
-   * The timer is per tab and restarts on every keystroke, so a document is
-   * written once the typing stops rather than in the middle of a word. A file
-   * that has never been saved is left alone: `save` would open a dialog, and a
-   * dialog nobody asked for is not an autosave.
-   *
-   * Drafts are unaffected either way — they are the crash net, and they are
-   * always on. This is about the file itself.
-   */
-  private autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-  private scheduleAutosave(tab: Tab): void {
-    if (settings.value.autosave !== 'afterDelay' || !tab.path || tab.readonly) return;
-
-    const existing = this.autosaveTimers.get(tab.id);
-    if (existing) clearTimeout(existing);
-
-    const delay = Math.max(200, settings.value.autosaveDelayMs);
-    this.autosaveTimers.set(
-      tab.id,
-      setTimeout(() => {
-        this.autosaveTimers.delete(tab.id);
-        const index = this.tabs.findIndex((x) => x.id === tab.id);
-        // Not while a conflict is on screen: the banner is a question, and
-        // answering it by writing over the other program's version is exactly
-        // what it exists to prevent.
-        if (index < 0 || !this.tabs[index]?.dirty || this.tabs[index]?.external !== 'none') return;
-        void this.save(index);
-      }, delay)
-    );
+    const tab = this.byId(id);
+    if (tab) this.lifecycle.edited(tab, content, userInitiated);
   }
 
   /**
@@ -604,96 +494,44 @@ class TabsStore {
     if (settings.value.autosave === 'off') return;
     for (let i = 0; i < this.tabs.length; i++) {
       const tab = this.tabs[i];
-      if (!tab?.dirty || !tab.path || tab.readonly || tab.external !== 'none') continue;
-      await this.save(i);
+      if (!tab || !this.lifecycle.autosavable(tab)) continue;
+      await this.lifecycle.save(tab);
     }
   }
-
-  /** Queue a draft write for this tab's current buffer. */
-  private scheduleDraft(tab: Tab): void {
-    this.drafts.schedule(tab.id);
-  }
-
-  /** Drop a queued draft write — the buffer and the file now agree. */
-  private cancelDraft(id: string): void {
-    this.drafts.cancel(id);
-  }
-
-  // ---- saving ----
 
   async save(index = this.activeIndex, force = false): Promise<boolean> {
     const tab = this.tabs[index];
-    if (!tab) return false;
-    if (tab.readonly && tab.readonlyReason !== null) return this.saveAs(index);
-    if (!tab.path) return this.saveAs(index);
-
-    this.saving = true;
-    try {
-      const result = await saveFile(tab.path, tab.content, force ? null : tab.baseMtimeMs, {
-        encoding: tab.encoding,
-        eol: tab.eol,
-        trailingNewline: tab.trailingNewline
-      });
-
-      tab.baseMtimeMs = result.mtimeMs;
-      tab.dirty = false;
-      tab.external = 'none';
-      tab.recovered = null; // the draft is now the file
-      this.selfWrites.set(normalizePath(tab.path), result.mtimeMs);
-      this.cancelDraft(tab.id);
-      await draftDelete(tab.id).catch(() => undefined);
-      return true;
-    } catch (error) {
-      if (isAppError(error) && error.kind === 'ExternalModified') {
-        tab.external = 'modified';
-        return false;
-      }
-      this.reportError(error, tab.path);
-      return false;
-    } finally {
-      this.saving = false;
-    }
+    return tab ? this.lifecycle.save(tab, force) : false;
   }
 
   async saveAs(index = this.activeIndex): Promise<boolean> {
     const tab = this.tabs[index];
-    if (!tab) return false;
+    return tab ? this.lifecycle.saveAs(tab) : false;
+  }
 
-    const target = await pickSaveTarget(tab.fileName, tab.dirPath || null);
-    if (!target) return false;
+  /** Tabs a save-and-close is already working on. */
+  private closing = new Set<string>();
 
-    this.saving = true;
+  /**
+   * Save one tab and then close it (or keep it, on the way out of the app).
+   *
+   * Found by uid at every step: other tabs open and close while the file is
+   * being written. A second request for the same tab does nothing.
+   */
+  async saveAndClose(uid: string, { keep = false }: { keep?: boolean } = {}): Promise<boolean> {
+    const tab = this.tabs.find((x) => x.uid === uid);
+    if (!tab || this.closing.has(uid)) return false;
+
+    this.closing.add(uid);
     try {
-      const result = await saveFile(target, tab.content, null, {
-        encoding: tab.encoding,
-        eol: tab.eol,
-        trailingNewline: tab.trailingNewline
-      });
-
-      const oldId = tab.id;
-      this.cancelDraft(oldId);
-      // Re-read so the tab picks up the canonical path and fresh identity.
-      const opened = await readFile(target);
-      const handle = handles.get(oldId);
-
-      Object.assign(tab, tabFromMeta(opened.meta, tab.content, tab.pane));
-      this.retargetPanes(oldId, tab.id);
-      tab.dirty = false;
-      tab.baseMtimeMs = result.mtimeMs;
-
-      if (handle && oldId !== tab.id) {
-        handles.delete(oldId);
-        handles.set(tab.id, handle);
-      }
-      await draftDelete(oldId).catch(() => undefined);
-      settings.pushRecent(tab.path!);
-      void this.syncWatchList();
+      if (!(await this.save(this.tabs.indexOf(tab)))) return false;
+      // Typed into while it was being written: still unsaved, so still open.
+      if (tab.dirty) return false;
+      const now = this.tabs.indexOf(tab);
+      if (!keep && now >= 0) this.close(now);
       return true;
-    } catch (error) {
-      this.reportError(error, target);
-      return false;
     } finally {
-      this.saving = false;
+      this.closing.delete(uid);
     }
   }
 
@@ -704,11 +542,7 @@ class TabsStore {
     const tab = this.tabs[index];
     if (!tab) return;
 
-    this.cancelDraft(tab.id);
-    // A tab whose file was never read has no draft of its own, and its id is
-    // provisional. Any draft on disk belongs to text the reader has not seen,
-    // so it stays and is offered at the next launch.
-    if (discardDraft && tab.loaded) void draftDelete(tab.id).catch(() => undefined);
+    this.lifecycle.closing(tab, discardDraft);
 
     // Whichever panes were showing it need something else to show, and they
     // look for it among their own tabs — closing a file on the left must not
@@ -730,13 +564,14 @@ class TabsStore {
    * Tabs with unsaved changes are left alone and returned, so the caller can
    * ask about them one at a time rather than deciding on the reader's behalf.
    */
-  closeMany(indexes: number[]): number[] {
-    const dirty: number[] = [];
+  closeMany(indexes: number[]): string[] {
+    // By uid: every later close renumbers the tabs still waiting to be asked.
+    const dirty: string[] = [];
     for (const index of [...indexes].sort((a, b) => b - a)) {
       const tab = this.tabs[index];
       if (!tab) continue;
       if (tab.dirty) {
-        dirty.push(index);
+        dirty.push(tab.uid);
         continue;
       }
       this.close(index);
@@ -758,130 +593,38 @@ class TabsStore {
 
   async reloadFromDisk(index: number): Promise<void> {
     const tab = this.tabs[index];
-    if (!tab?.path) return;
-    // Nothing to reload into: the file has not been read yet, and it will be
-    // read fresh the moment this tab is opened.
-    if (!tab.loaded) return;
-    try {
-      const opened = await readFile(tab.path);
-      const handle = handles.get(tab.id);
-      const cursor = handle?.getCursor().pos ?? 0;
-      // A file changing on disk is not a reason to lose the reader's place.
-      const scroll = handle?.getScrollAnchor() ?? tab.scroll;
-
-      tab.content = opened.content;
-      tab.baseMtimeMs = opened.meta.mtimeMs;
-      tab.encoding = opened.meta.encoding;
-      tab.eol = opened.meta.eol;
-      tab.trailingNewline = opened.meta.trailingNewline;
-      tab.dirty = false;
-      tab.external = 'none';
-
-      handle?.setContent(opened.content);
-      handle?.setCursor(Math.min(cursor, opened.content.length));
-      handle?.setScrollAnchor({
-        pos: Math.min(scroll.pos, opened.content.length),
-        offset: scroll.offset
-      });
-      this.cancelDraft(tab.id);
-      await draftDelete(tab.id).catch(() => undefined);
-    } catch (error) {
-      this.reportError(error, tab.path);
-    }
+    if (tab) await this.lifecycle.reload(tab);
   }
 
   /** Called for every `fs:changed` event. */
   async onExternalChange(path: string, kind: 'modified' | 'removed' | 'renamed'): Promise<void> {
-    const index = this.indexOfPath(path);
-    if (index < 0) return;
-    const tab = this.tabs[index]!;
-    // An unread tab has nothing to conflict with; it takes the file as it
-    // finds it when someone opens it.
-    if (!tab.loaded) return;
-
-    if (kind === 'removed' || kind === 'renamed') {
-      // Confirm before alarming the user: a rename-based save looks like a
-      // delete for a moment, and the file is usually right back.
-      const stat = await statFile(tab.path!).catch(() => null);
-      if (stat?.exists) return;
-      tab.external = 'removed';
-      return;
-    }
-
-    const stat = await statFile(tab.path!).catch(() => null);
-    if (!stat?.exists) return;
-
-    // Ignore the event our own save just produced.
-    const mine = this.selfWrites.get(normalizePath(tab.path!));
-    if (mine !== undefined && Math.abs(stat.mtimeMs - mine) < 2000) return;
-    if (tab.baseMtimeMs !== null && stat.mtimeMs <= tab.baseMtimeMs) return;
-
-    if (tab.dirty) {
-      tab.external = 'modified';
-    } else {
-      await this.reloadFromDisk(index);
-    }
+    const tab = this.tabs[this.indexOfPath(path)];
+    if (tab) await this.lifecycle.externalChange(tab, kind);
   }
 
   /** Re-check every open file — cheap safety net when the window regains focus. */
   async recheckAll(): Promise<void> {
     for (let i = 0; i < this.tabs.length; i++) {
-      const tab = this.tabs[i]!;
-      if (!tab.path || !tab.loaded || tab.external !== 'none') continue;
-      const stat = await statFile(tab.path).catch(() => null);
-      if (!stat) continue;
-      if (!stat.exists) {
-        tab.external = 'removed';
-        continue;
-      }
-      if (tab.baseMtimeMs !== null && stat.mtimeMs > tab.baseMtimeMs) {
-        const mine = this.selfWrites.get(normalizePath(tab.path));
-        if (mine !== undefined && Math.abs(stat.mtimeMs - mine) < 2000) continue;
-        if (tab.dirty) tab.external = 'modified';
-        else await this.reloadFromDisk(i);
-      }
+      await this.lifecycle.recheck(this.tabs[i]!);
     }
   }
 
-  /**
-   * "Keep my version": acknowledge what is on disk and carry on from here.
-   *
-   * The guard is re-armed against the current state of the file rather than
-   * switched off. Disabling it left the tab permanently unguarded, so a
-   * *later*, unrelated change by another program would be overwritten without
-   * a word.
-   */
   /** Drop recovered text and go back to what the file on disk holds. */
   discardRecovered(index: number): void {
     const tab = this.tabs[index];
-    if (!tab?.recovered) return;
-
-    const onDisk = tab.recovered.onDisk;
-    tab.recovered = null;
-    tab.content = onDisk;
-    tab.dirty = false;
-    handles.get(tab.id)?.setContent(onDisk);
-    this.cancelDraft(tab.id);
-    void draftDelete(tab.id).catch(() => undefined);
+    if (tab) this.lifecycle.discardRecovered(tab);
   }
 
   /** Keep the recovered text; it becomes an ordinary unsaved change. */
   acceptRecovered(index: number): void {
     const tab = this.tabs[index];
-    if (tab) tab.recovered = null;
+    if (tab) this.lifecycle.acceptRecovered(tab);
   }
 
+  /** "Keep my version" of a document whose file changed. */
   async keepMine(index: number): Promise<void> {
     const tab = this.tabs[index];
-    if (!tab) return;
-    tab.external = 'none';
-
-    if (!tab.path) {
-      tab.baseMtimeMs = null;
-      return;
-    }
-    const stat = await statFile(tab.path).catch(() => null);
-    tab.baseMtimeMs = stat?.exists ? stat.mtimeMs : null;
+    if (tab) await this.lifecycle.keepMine(tab);
   }
 
   /**
@@ -911,7 +654,14 @@ class TabsStore {
 
   /** Flush pending drafts — called before the window closes. */
   async flushDrafts(): Promise<void> {
-    await this.drafts.flush();
+    await this.lifecycle.flushDrafts();
+  }
+
+  /** Delete the drafts of documents the reader chose not to save on quit. */
+  async discardDrafts(uids: ReadonlySet<string>): Promise<void> {
+    for (const tab of this.tabs) {
+      if (uids.has(tab.uid)) await this.lifecycle.discardDraft(tab);
+    }
   }
 
   private reportError(error: unknown, path: string | null): void {
@@ -943,12 +693,6 @@ function describeError(error: unknown, path: string | null): string {
     default:
       return e.message || `Failed to open ${path ?? 'file'}`;
   }
-}
-
-/** Windows paths are case-insensitive; comparisons must be too. */
-function normalizePath(p: string): string {
-  const unified = p.replace(/\\/g, '/');
-  return /^[a-zA-Z]:/.test(unified) ? unified.toLowerCase() : unified;
 }
 
 export const tabs = new TabsStore();

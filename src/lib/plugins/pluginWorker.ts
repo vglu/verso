@@ -32,6 +32,9 @@ self.onmessage = async (event: MessageEvent<Incoming>) => {
   const message = event.data;
 
   if (message.type === 'load') {
+    // Said before the module runs: if it never returns, this is how the host
+    // knows which one it was.
+    self.postMessage({ type: 'loading', id: message.id });
     try {
       // A blob module rather than eval: the CSP allows `blob:` for scripts
       // precisely so that this one line can exist, and nothing wider had to

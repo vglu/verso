@@ -23,6 +23,37 @@ export interface LoadedPlugin {
   dir: string;
 }
 
+export type BrokenReason =
+  | 'noManifest'
+  | 'badManifest'
+  | 'badId'
+  | 'duplicateId'
+  | 'entryMissing'
+  | 'entryOutside'
+  | 'tooLarge'
+  | 'unreadable';
+
+/** A folder in the plugins directory that is not a working plugin. */
+export interface BrokenPlugin {
+  folder: string;
+  reason: BrokenReason;
+  detail: string | null;
+}
+
+export interface PluginScan {
+  plugins: LoadedPlugin[];
+  broken: BrokenPlugin[];
+}
+
+/** Why a plugin that was read is not working in the sandbox. */
+export interface PluginFailure {
+  kind: 'load' | 'timeout' | 'worker';
+  detail?: string;
+}
+
+/** The key under which a failure of the sandbox itself is recorded. */
+export const SANDBOX = '*';
+
 /**
  * How long a plugin gets before it is assumed to be stuck.
  *
@@ -38,9 +69,16 @@ class PluginHost {
   private nextCall = 1;
   private pending = new Map<number, Pending>();
   private ready = new Map<string, boolean>();
+  /** What the worker holds, so that a restarted one can be given it back. */
+  private sources = new Map<string, string>();
+
+  /** Running while a plugin's module is being evaluated in the worker. */
+  private loading = new Map<string, number>();
 
   /** Plugins that failed to load or timed out, with the reason. */
-  failures = new Map<string, string>();
+  failures = new Map<string, PluginFailure>();
+  /** Told whenever `failures` changes; loading is answered asynchronously. */
+  onFailure: (() => void) | null = null;
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
@@ -55,10 +93,23 @@ class PluginHost {
         error?: string;
       };
 
-      if (data.type === 'loaded' && data.id) this.ready.set(data.id, true);
+      if (data.type === 'loading' && data.id) {
+        const id = data.id;
+        // A module that never finishes evaluating would otherwise sit there
+        // looking like a plugin that works.
+        this.loading.set(
+          id,
+          window.setTimeout(() => this.drop(id), TIMEOUT_MS)
+        );
+      }
+      if (data.type === 'loaded' && data.id) {
+        this.settle(data.id);
+        this.ready.set(data.id, true);
+      }
       if (data.type === 'failed' && data.id) {
+        this.settle(data.id);
         this.ready.set(data.id, false);
-        this.failures.set(data.id, data.error ?? 'failed to load');
+        this.fail(data.id, { kind: 'load', detail: data.error });
       }
       if (data.type === 'result' && typeof data.callId === 'number') {
         const pending = this.pending.get(data.callId);
@@ -72,7 +123,7 @@ class PluginHost {
       // The worker itself died; everything waiting on it gets an answer
       // rather than hanging, and the next call starts a fresh one.
       console.warn('plugin worker error', event.message);
-      this.reset(`the plugin worker stopped: ${event.message}`);
+      this.stop(event.message);
     };
 
     this.worker = worker;
@@ -82,24 +133,55 @@ class PluginHost {
   /** Hand a plugin's source to the sandbox. */
   load(plugin: LoadedPlugin): void {
     this.failures.delete(plugin.manifest.id);
-    this.ensureWorker().postMessage({
-      type: 'load',
-      id: plugin.manifest.id,
-      source: plugin.source
-    });
+    this.sources.set(plugin.manifest.id, plugin.source);
+    this.send(plugin.manifest.id, plugin.source);
   }
 
-  /** Forget every plugin and stop the worker. */
-  reset(reason?: string): void {
+  private send(id: string, source: string): void {
+    this.ensureWorker().postMessage({ type: 'load', id, source });
+  }
+
+  private settle(id: string): void {
+    clearTimeout(this.loading.get(id));
+    this.loading.delete(id);
+  }
+
+  private fail(id: string, failure: PluginFailure): void {
+    this.failures.set(id, failure);
+    this.onFailure?.();
+  }
+
+  /**
+   * A plugin that will not come back is not asked again this session: the
+   * worker holding it is destroyed, taking the loop with it. The others go
+   * back into a new one.
+   */
+  private drop(id: string): void {
+    this.sources.delete(id);
+    this.stop();
+    for (const [other, source] of this.sources) this.send(other, source);
+    this.fail(id, { kind: 'timeout' });
+  }
+
+  /** Forget every plugin and its failures, and stop the worker. */
+  reset(): void {
+    this.sources.clear();
+    this.failures.clear();
+    this.stop();
+    this.onFailure?.();
+  }
+
+  private stop(crash?: string): void {
+    for (const id of [...this.loading.keys()]) this.settle(id);
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timer);
       pending.resolve(null);
     }
     this.pending.clear();
     this.ready.clear();
-    if (reason) this.failures.set('*', reason);
     this.worker?.terminate();
     this.worker = null;
+    if (crash !== undefined) this.fail(SANDBOX, { kind: 'worker', detail: crash });
   }
 
   /**
@@ -113,10 +195,7 @@ class PluginHost {
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         this.pending.delete(callId);
-        this.failures.set(id, `took longer than ${TIMEOUT_MS}ms and was stopped`);
-        // A plugin that will not come back is not asked again this session:
-        // the worker holding it is destroyed, taking the loop with it.
-        this.reset();
+        this.drop(id);
         resolve(null);
       }, TIMEOUT_MS);
 

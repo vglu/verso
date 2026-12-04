@@ -1,6 +1,7 @@
 import { EditorSelection } from '@codemirror/state';
 import { EditorView, WidgetType } from '@codemirror/view';
 import { isReaderMode, setEditing } from './editing';
+import { mermaidConfig, themeVariables } from '../mermaidTheme';
 
 /**
  * Clicking a rendered block puts the caret into its source.
@@ -10,12 +11,12 @@ import { isReaderMode, setEditing } from './editing';
  * display formula becomes uneditable. Reading Mode is the exception: the
  * painted block stays painted so the reader can select and copy from it.
  */
-function editOnClick(host: HTMLElement, view: EditorView, from: number): void {
+function editOnClick(host: HTMLElement, view: EditorView, from: () => number): void {
   host.addEventListener('mousedown', (event) => {
     const target = event.target as Element | null;
     if (target?.closest?.('.md-reader') || isReaderMode(view.state)) return;
     event.preventDefault();
-    const pos = Math.min(from + 1, view.state.doc.length);
+    const pos = Math.min(from() + 1, view.state.doc.length);
     view.dispatch({
       selection: EditorSelection.cursor(pos),
       // Clicking a rendered block to get at its source is unambiguously an
@@ -58,20 +59,19 @@ function loadKatex(): Promise<typeof import('katex')> {
 function loadMermaid(): Promise<typeof import('mermaid')> {
   if (!mermaidLoader) {
     mermaidLoader = import('mermaid').then((mod) => {
-      mod.default.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: currentThemeIsDark() ? 'dark' : 'default',
-        fontFamily: 'var(--font-text)'
-      });
+      mod.default.initialize(mermaidConfig());
       return mod;
     });
   }
   return mermaidLoader;
 }
 
-function currentThemeIsDark(): boolean {
-  return document.documentElement.getAttribute('data-theme') === 'dark';
+/** Read from the page once per theme, not once per widget per keystroke. */
+let themeKey: string | null = null;
+
+function currentThemeKey(): string {
+  themeKey ??= JSON.stringify(themeVariables());
+  return themeKey;
 }
 
 /** Rendered TeX, inline (`$x$`) or display (`$$x$$`). */
@@ -96,7 +96,7 @@ export class MathWidget extends WidgetType {
     const host = document.createElement(this.display ? 'div' : 'span');
     // Inline formulas need this as much as display ones: a rendered `$x$` is
     // otherwise a hole in the line that the mouse cannot reach.
-    if (this.from >= 0) editOnClick(host, view, this.from);
+    if (this.from >= 0) editOnClick(host, view, () => this.from);
     host.className = this.display ? 'md-math md-math-display' : 'md-math';
     // Until KaTeX arrives, show the source: never a blank gap.
     host.textContent = this.formula;
@@ -127,11 +127,54 @@ export class MathWidget extends WidgetType {
 }
 
 /**
+ * Draw a diagram into its host, replacing what is there only once the new
+ * drawing exists. A repaint for a new theme therefore never shows the source
+ * in between.
+ */
+function drawDiagram(host: HTMLElement, view: EditorView, source: string): void {
+  mermaidCounter += 1;
+  const id = `verso-mermaid-${mermaidCounter}`;
+  // Two quick theme switches: only the latest drawing may land.
+  host.dataset.render = id;
+
+  void loadMermaid()
+    .then((mod) => mod.default.render(id, source))
+    .then(({ svg }) => {
+      if (host.dataset.render !== id) return;
+      // Mermaid returns an SVG string; parse it rather than assigning
+      // innerHTML so nothing from the document can execute.
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const node = doc.documentElement;
+      if (node.nodeName.toLowerCase() !== 'svg') throw new Error('not an svg');
+      node.querySelectorAll('script').forEach((s) => s.remove());
+      host.replaceChildren(document.importNode(node, true));
+
+      // Remember what it actually came out as, so the next estimate is a
+      // measurement rather than a guess — and remasure now so the first
+      // open does not keep clicking one line off until something else
+      // forces a layout pass.
+      requestAnimationFrame(() => {
+        const height = host.getBoundingClientRect().height;
+        if (height > 0) measuredHeights.set(source, Math.round(height));
+        view.requestMeasure();
+      });
+    })
+    .catch((error) => {
+      if (host.dataset.render !== id) return;
+      const failed = document.createElement('pre');
+      failed.className = 'md-mermaid-loading md-mermaid-error';
+      failed.textContent = `${source}\n\n${String(error)}`;
+      host.replaceChildren(failed);
+      view.requestMeasure();
+    });
+}
+
+/**
  * Rendered Mermaid diagram from a ```mermaid fence.
  *
- * The active theme is part of the widget's identity: Mermaid bakes colors
- * into the SVG it produces, so a diagram rendered for the light theme has to
- * be rebuilt when the user switches to dark.
+ * The theme's colours are part of the widget's identity: Mermaid bakes them
+ * into the SVG it produces, so a diagram drawn for one theme has to be drawn
+ * again for another.
  */
 export class MermaidWidget extends WidgetType {
   readonly theme: string;
@@ -141,7 +184,7 @@ export class MermaidWidget extends WidgetType {
     readonly from = -1
   ) {
     super();
-    this.theme = currentThemeIsDark() ? 'dark' : 'light';
+    this.theme = currentThemeKey();
   }
 
   eq(other: MermaidWidget): boolean {
@@ -164,44 +207,27 @@ export class MermaidWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const host = document.createElement('div');
     host.className = 'md-mermaid';
-    if (this.from >= 0) editOnClick(host, view, this.from);
+    host.dataset.source = this.source;
+    host.dataset.from = String(this.from);
+    if (this.from >= 0) editOnClick(host, view, () => Number(host.dataset.from));
 
     const placeholder = document.createElement('pre');
     placeholder.className = 'md-mermaid-loading';
     placeholder.textContent = this.source;
     host.appendChild(placeholder);
 
-    mermaidCounter += 1;
-    const id = `verso-mermaid-${mermaidCounter}`;
-
-    void loadMermaid()
-      .then((mod) => mod.default.render(id, this.source))
-      .then(({ svg }) => {
-        // Mermaid returns an SVG string; parse it rather than assigning
-        // innerHTML so nothing from the document can execute.
-        const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
-        const node = doc.documentElement;
-        if (node.nodeName.toLowerCase() !== 'svg') throw new Error('not an svg');
-        node.querySelectorAll('script').forEach((s) => s.remove());
-        host.replaceChildren(document.importNode(node, true));
-
-        // Remember what it actually came out as, so the next estimate is a
-        // measurement rather than a guess — and remasure now so the first
-        // open does not keep clicking one line off until something else
-        // forces a layout pass.
-        requestAnimationFrame(() => {
-          const height = host.getBoundingClientRect().height;
-          if (height > 0) measuredHeights.set(this.source, Math.round(height));
-          view.requestMeasure();
-        });
-      })
-      .catch((error) => {
-        placeholder.classList.add('md-mermaid-error');
-        placeholder.textContent = `${this.source}\n\n${String(error)}`;
-        view.requestMeasure();
-      });
-
+    drawDiagram(host, view, this.source);
     return host;
+  }
+
+  /** The same diagram in new colours keeps its element, and its old drawing. */
+  updateDOM(dom: HTMLElement, view: EditorView): boolean {
+    // A block that opens on click and one that does not are different elements.
+    const clickable = Number(dom.dataset.from) >= 0;
+    if (dom.dataset.source !== this.source || clickable !== this.from >= 0) return false;
+    dom.dataset.from = String(this.from);
+    drawDiagram(dom, view, this.source);
+    return true;
   }
 
   /** Reading Mode keeps the diagram selectable; otherwise clicks open source. */
@@ -213,7 +239,12 @@ export class MermaidWidget extends WidgetType {
 /** Drop the configured renderer so the next diagram picks up the new theme. */
 export function resetMermaid(): void {
   mermaidLoader = null;
+  themeKey = null;
 }
 
 /** Event the app fires after switching themes. */
 export const THEME_CHANGED_EVENT = 'verso:theme-changed';
+
+// Registered when the module loads, so it runs before any editor reacts — and
+// also when no editor is there to react.
+if (typeof window !== 'undefined') window.addEventListener(THEME_CHANGED_EVENT, resetMermaid);

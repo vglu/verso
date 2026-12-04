@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseFully } from './support/tree';
 import { EditorState } from '@codemirror/state';
-import { activeOutlineIndex, cleanHeadingText, extractOutline } from '../src/lib/editor/outline';
+import { activeOutlineIndex, extractOutline } from '../src/lib/editor/outline';
 import { markdownSupport } from '../src/lib/editor/markdownLang';
 import { computeStats } from '../src/lib/editor/createEditor';
 
@@ -16,14 +16,6 @@ function stateOf(doc: string): EditorState {
   return parseFully(EditorState.create({ doc, extensions: [markdownSupport()] }));
 }
 
-describe('cleanHeadingText', () => {
-  it('strips heading and inline syntax', () => {
-    expect(cleanHeadingText('## **Bold** heading')).toBe('Bold heading');
-    expect(cleanHeadingText('### `code` and [link](https://x.dev)')).toBe('code and link');
-    expect(cleanHeadingText('# Closed form ###')).toBe('Closed form');
-  });
-});
-
 describe('extractOutline', () => {
   it('finds headings with their levels and positions', () => {
     const items = extractOutline(stateOf('# One\n\ntext\n\n## Two\n\n### Three\n'));
@@ -33,6 +25,13 @@ describe('extractOutline', () => {
       [3, 'Three']
     ]);
     expect(items[0]!.from).toBeLessThan(items[1]!.from);
+  });
+
+  it('shows the words without the syntax', () => {
+    const items = extractOutline(
+      stateOf('## **Bold** heading\n\n### `code` and [link](https://x.dev)\n\n# Closed form ###\n')
+    );
+    expect(items.map((i) => i.text)).toEqual(['Bold heading', 'code and link', 'Closed form']);
   });
 
   it('ignores a hash inside a fenced code block', () => {

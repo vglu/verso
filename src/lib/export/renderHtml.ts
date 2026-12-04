@@ -1,8 +1,10 @@
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, language } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
-import type { SyntaxNode } from '@lezer/common';
+import type { SyntaxNode, Tree } from '@lezer/common';
 import { frontmatterRange } from '../editor/frontmatter';
 import { displayMathOnLine, findInlineMath } from '../editor/mathScan';
+import { bareDestination, headingLevel, linkParts, type LinkParts } from '../editor/markdownRead';
+import { alignOf } from '../editor/livePreview/table';
 
 /**
  * Markdown to HTML.
@@ -49,14 +51,18 @@ function safeUrl(url: string): string {
 class Renderer {
   private out: string[] = [];
   private diagrams = 0;
+  /** `[label]: url` definitions, by normalised label. */
+  private references = new Map<string, string>();
 
   constructor(
     private state: EditorState,
+    private tree: Tree,
     private options: RenderOptions
   ) {}
 
   render(): string {
-    const tree = syntaxTree(this.state);
+    const tree = this.tree;
+    this.collectReferences();
     const matter = frontmatterRange(this.state);
     const skipTo = matter ? matter.to : -1;
 
@@ -74,6 +80,22 @@ class Renderer {
     return this.out.join('\n');
   }
 
+  private collectReferences(): void {
+    this.tree.iterate({
+      enter: (node) => {
+        if (node.name !== 'LinkReference') return;
+        const label = node.node.getChild('LinkLabel');
+        const url = node.node.getChild('URL');
+        if (!label || !url) return;
+        const key = normaliseLabel(this.text(label.from + 1, label.to - 1));
+        // The first definition of a label wins (CommonMark).
+        if (!this.references.has(key)) {
+          this.references.set(key, this.text(url.from, url.to));
+        }
+      }
+    });
+  }
+
   private text(from: number, to: number): string {
     return this.state.doc.sliceString(from, to);
   }
@@ -81,10 +103,8 @@ class Renderer {
   private block(node: SyntaxNode): void {
     const name = node.name;
 
-    const atx = /^ATXHeading([1-6])$/.exec(name);
-    const setext = /^SetextHeading([12])$/.exec(name);
-    if (atx || setext) {
-      const level = Number((atx ?? setext)![1]);
+    const level = headingLevel(name);
+    if (level !== null) {
       const content = this.inlineOf(node, this.headingBody(node));
       this.out.push(`<h${level}>${content}</h${level}>`);
       return;
@@ -219,8 +239,7 @@ class Renderer {
   private code(node: SyntaxNode): void {
     const info = node.getChild('CodeInfo');
     const language = info ? this.text(info.from, info.to).trim() : '';
-    const body = node.getChild('CodeText');
-    const source = body ? this.text(body.from, body.to) : '';
+    const source = fenceSource(this.state, node);
 
     if (language.toLowerCase() === 'mermaid') {
       const svg = this.options.diagram?.(source, this.diagrams++);
@@ -242,20 +261,13 @@ class Renderer {
       if (row.name === 'TableDelimiter') {
         for (const part of this.text(row.from, row.to).split('|')) {
           const cell = part.trim();
-          if (!cell) continue;
-          const left = cell.startsWith(':');
-          const right = cell.endsWith(':');
-          aligns.push(left && right ? 'center' : right ? 'right' : left ? 'left' : null);
+          if (cell) aligns.push(alignOf(cell));
         }
         return;
       }
       if (row.name !== 'TableHeader' && row.name !== 'TableRow') return;
 
-      const cells: string[] = [];
-      this.children(row, (cell) => {
-        if (cell.name !== 'TableCell') return;
-        cells.push(this.inlineOf(cell, { from: cell.from, to: cell.to }));
-      });
+      const cells = this.cellsOf(row);
       rows.push({ cells, header: row.name === 'TableHeader' });
     });
 
@@ -275,11 +287,42 @@ class Renderer {
     }
     this.out.push('<tbody>');
     for (const row of rows.filter((r) => !r.header)) {
+      // A short row still fills the table.
+      while (row.cells.length < (header?.cells.length ?? 0)) row.cells.push('');
       this.out.push('<tr>');
       row.cells.forEach((html, i) => this.out.push(cell(html, i, false)));
       this.out.push('</tr>');
     }
     this.out.push('</tbody></table>');
+  }
+
+  /**
+   * The cells of one row, counted by its pipes.
+   *
+   * The parser makes no node for an empty cell, so collecting only the nodes
+   * moved every later value one column to the left.
+   */
+  private cellsOf(row: SyntaxNode): string[] {
+    const cells: string[] = [];
+    let current: string | null = null;
+    // A leading pipe opens the first cell rather than closing one.
+    let opened = !this.text(row.from, row.to).startsWith('|');
+
+    this.children(row, (child) => {
+      if (child.name === 'TableCell') {
+        current = this.inlineOf(child, { from: child.from, to: child.to });
+        opened = true;
+      } else if (child.name === 'TableDelimiter') {
+        if (!opened) {
+          opened = true;
+          return;
+        }
+        cells.push(current ?? '');
+        current = null;
+      }
+    });
+    if (current !== null) cells.push(current);
+    return cells;
   }
 
   private children(node: SyntaxNode, visit: (child: SyntaxNode) => void): void {
@@ -351,11 +394,17 @@ class Renderer {
       case 'Autolink':
       case 'URL': {
         const url = this.text(node.from, node.to).replace(/^<|>$/g, '');
+        // Inside a link's label it is words: a link cannot hold another.
+        if (node.parent?.name === 'Link') return escapeHtml(url);
         const href = safeUrl(url);
         return href ? `<a href="${href}">${escapeHtml(url)}</a>` : escapeHtml(url);
       }
       case 'HardBreak':
         return '<br>';
+      // Marks of the blocks around the text, caught inside it on a second line.
+      case 'QuoteMark':
+      case 'HeaderMark':
+        return '';
       case 'Escape':
         return escapeHtml(this.text(node.from + 1, node.to));
       case 'HTMLTag':
@@ -367,29 +416,44 @@ class Renderer {
     }
   }
 
+  /**
+   * Where a link or picture points: its own URL, or the definition its label
+   * names. Null when it names none, which makes it ordinary bracketed text.
+   */
+  private target(node: SyntaxNode, { url, textFrom, textTo }: LinkParts): string | null {
+    if (url !== null) return url;
+    const label = node.getChild('LinkLabel');
+    const named = label ? this.text(label.from + 1, label.to - 1) : '';
+    return this.references.get(normaliseLabel(named || this.text(textFrom, textTo))) ?? null;
+  }
+
   private link(node: SyntaxNode): string {
-    const url = node.getChild('URL');
-    const marks = node.getChildren('LinkMark');
-    const textFrom = marks[0]?.to ?? node.from + 1;
-    const textTo = marks[1]?.from ?? textFrom;
+    const parts = linkParts(this.state, node);
+    const { textFrom, textTo } = parts;
     const label = this.inlineOf(node, { from: textFrom, to: textTo });
 
-    if (!url) return label || escapeHtml(this.text(node.from, node.to));
-    const href = safeUrl(this.text(url.from, url.to));
+    const url = this.target(node, parts);
+    if (url === null) {
+      // `[]()` has an empty target; without parentheses it is not a link at all.
+      if (this.text(textTo, node.to).startsWith('](')) return label;
+      return (
+        escapeHtml(this.text(node.from, textFrom)) + label + escapeHtml(this.text(textTo, node.to))
+      );
+    }
+    const href = safeUrl(url);
     if (!href) return label;
     return `<a href="${href}">${label}</a>`;
   }
 
   private image(node: SyntaxNode): string {
-    const url = node.getChild('URL');
-    if (!url) return escapeHtml(this.text(node.from, node.to));
+    const parts = linkParts(this.state, node);
+    const { textFrom, textTo } = parts;
+    const alt = textTo > textFrom ? this.text(textFrom, textTo) : '';
 
-    const marks = node.getChildren('LinkMark');
-    const altFrom = marks[0]?.to ?? node.from + 2;
-    const altTo = marks[1]?.from ?? altFrom;
-    const alt = altTo > altFrom ? this.text(altFrom, altTo) : '';
+    const url = this.target(node, parts);
+    if (url === null) return escapeHtml(this.text(node.from, node.to));
 
-    const raw = this.text(url.from, url.to).replace(/^<|>$/g, '');
+    const raw = bareDestination(url);
     const src = this.options.image?.(raw) ?? raw;
     return `<img src="${safeUrl(src)}" alt="${escapeHtml(alt)}">`;
   }
@@ -422,6 +486,30 @@ class Renderer {
  * would be the worst kind of bug — silent, and only in the copy you sent.
  */
 export function renderDocumentHtml(state: EditorState, options: RenderOptions = {}): string {
-  ensureSyntaxTree(state, state.doc.length, 10_000);
-  return new Renderer(state, options).render();
+  // A data file or a log is not Markdown: it leaves as the text it is.
+  if (!isMarkdownState(state)) {
+    return `<pre><code>${escapeHtml(state.doc.toString())}</code></pre>`;
+  }
+  return new Renderer(state, fullTree(state), options).render();
 }
+
+export function isMarkdownState(state: EditorState): boolean {
+  return state.facet(language)?.name === 'markdown';
+}
+
+/** The whole document parsed, or an error — never the part that was ready. */
+export function fullTree(state: EditorState): Tree {
+  const tree = ensureSyntaxTree(state, state.doc.length, 10_000);
+  if (!tree) throw new Error('The document is too large to render in full');
+  return tree;
+}
+
+/** The code of a fence. Inside a quote it arrives in one piece per line. */
+export function fenceSource(state: EditorState, node: SyntaxNode): string {
+  return node
+    .getChildren('CodeText')
+    .map((part) => state.doc.sliceString(part.from, part.to))
+    .join('');
+}
+
+const normaliseLabel = (label: string): string => label.trim().replace(/\s+/g, ' ').toLowerCase();

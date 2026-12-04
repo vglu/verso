@@ -37,6 +37,32 @@ class WorkspaceStore {
   /** Narrow windows float the panels over the document instead of pushing it. */
   overlayMode = $state(false);
 
+  /** What the panels were before the window got narrow. */
+  private wide: { sidebar: boolean; outline: boolean } | null = null;
+
+  /**
+   * Floating panels cover the text, so a window that becomes narrow starts
+   * with them closed, and gets them back when there is room again.
+   */
+  setOverlayMode(narrow: boolean): void {
+    if (narrow === this.overlayMode) return;
+    this.overlayMode = narrow;
+    if (narrow) {
+      this.wide = { sidebar: this.sidebarVisible, outline: this.outlineVisible };
+      this.sidebarVisible = false;
+      this.outlineVisible = false;
+    } else if (this.wide) {
+      this.sidebarVisible ||= this.wide.sidebar;
+      this.outlineVisible ||= this.wide.outline;
+      this.wide = null;
+    }
+  }
+
+  /** What to remember between sessions: the reader's choice, not the window's. */
+  get preferredPanels(): { sidebar: boolean; outline: boolean } {
+    return this.wide ?? { sidebar: this.sidebarVisible, outline: this.outlineVisible };
+  }
+
   treeRoot = $state<string | null>(null);
   children = $state<Record<string, TreeEntry[]>>({});
   expanded = $state<Record<string, boolean>>({});
@@ -92,7 +118,7 @@ class WorkspaceStore {
    * behind it.
    */
   scheduleRootFromFile(filePath: string): void {
-    if (this.treeRoot || this.rootPending) return;
+    if (this.rootPending || !this.needsRootFor(filePath)) return;
     this.rootPending = true;
     afterPaint(() => {
       void this.setRootFromFile(filePath).finally(() => {
@@ -110,7 +136,19 @@ class WorkspaceStore {
     }
   }
 
-  async setRoot(root: string): Promise<void> {
+  /** The reader picked this folder: opening a file elsewhere keeps it. */
+  private pinned = false;
+
+  /** Whether the tree shows somewhere other than where this file lives. */
+  needsRootFor(filePath: string): boolean {
+    if (!this.treeRoot) return true;
+    if (this.pinned) return false;
+    const unify = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    return !unify(filePath).startsWith(`${unify(this.treeRoot)}/`);
+  }
+
+  async setRoot(root: string, { pinned = false }: { pinned?: boolean } = {}): Promise<void> {
+    this.pinned = pinned;
     if (this.treeRoot === root && this.children[root]) return;
     this.treeRoot = root;
     this.children = {};
@@ -122,12 +160,20 @@ class WorkspaceStore {
     if (this.children[dir]) return;
     this.treeLoading = true;
     try {
-      this.children = { ...this.children, [dir]: await listDir(dir) };
-    } catch (e) {
-      console.warn('cannot list', dir, e);
-      this.children = { ...this.children, [dir]: [] };
+      // Read the map after the await: another folder may have arrived since.
+      const entries = await this.list(dir);
+      this.children = { ...this.children, [dir]: entries };
     } finally {
       this.treeLoading = false;
+    }
+  }
+
+  private async list(dir: string): Promise<TreeEntry[]> {
+    try {
+      return await listDir(dir);
+    } catch (e) {
+      console.warn('cannot list', dir, e);
+      return [];
     }
   }
 
@@ -137,14 +183,18 @@ class WorkspaceStore {
     if (next) await this.loadChildren(dir);
   }
 
-  /** Drop cached listings so the next render reflects the filesystem. */
+  /**
+   * Re-read what is on screen and swap it in at once. Emptying the map first
+   * made the tree blink on every change, and lose its scroll and focus.
+   */
   async refreshTree(): Promise<void> {
     const root = this.treeRoot;
     if (!root) return;
     const openDirs = Object.keys(this.expanded).filter((d) => this.expanded[d]);
-    this.children = {};
-    await this.loadChildren(root);
-    for (const dir of openDirs) await this.loadChildren(dir);
+    const dirs = [root, ...openDirs];
+    const listings = await Promise.all(dirs.map((dir) => this.list(dir)));
+    if (this.treeRoot !== root) return;
+    this.children = Object.fromEntries(dirs.map((dir, i) => [dir, listings[i]!]));
   }
 
   setOutline(items: OutlineItem[], activeIndex: number): void {

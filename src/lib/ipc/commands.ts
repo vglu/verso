@@ -4,7 +4,7 @@
  * Contract: docs/design/IPC-CONTRACT.md §2.
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { LoadedPlugin } from '../plugins/host';
+import type { PluginScan } from '../plugins/host';
 import type {
   Draft,
   DraftInfo,
@@ -95,7 +95,7 @@ export const openExternal = (url: string): Promise<void> => invoke('open_externa
 export const getStartupFiles = (): Promise<string[]> => invoke('get_startup_files');
 
 // ---- plugins ----
-export const pluginsLoad = (): Promise<LoadedPlugin[]> => invoke('plugins_load');
+export const pluginsLoad = (): Promise<PluginScan> => invoke('plugins_load');
 
 /** The folder plugins live in; created on demand so it can be opened. */
 export const pluginsDir = (): Promise<string> => invoke('plugins_dir');

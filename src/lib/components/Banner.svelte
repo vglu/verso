@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { bannerIn, bannerOut } from '../ui/motion';
+  import { t } from '../stores/i18n';
 
   interface Action {
     label: string;
@@ -14,9 +15,16 @@
     actions?: Action[];
     onDismiss?: () => void;
     children?: Snippet;
+    /** Off for banners that come and go with the active tab. */
+    animate?: boolean;
   }
 
-  const { tone = 'warning', message, actions = [], onDismiss }: Props = $props();
+  const { tone = 'warning', message, actions = [], onDismiss, animate = true }: Props = $props();
+
+  // Switching tabs is a keyboard action: the banner of the new tab is simply
+  // there, without moving.
+  const enter = (node: Element) => (animate ? bannerIn(node) : { duration: 0 });
+  const leave = (node: Element) => (animate ? bannerOut(node) : { duration: 0 });
 </script>
 
 <!-- A warning interrupts on purpose: "this file changed under you" has to reach
@@ -27,8 +35,8 @@
   class:info={tone === 'info'}
   role={tone === 'warning' ? 'alert' : 'status'}
   aria-live={tone === 'warning' ? 'assertive' : 'polite'}
-  in:bannerIn
-  out:bannerOut
+  in:enter
+  out:leave
 >
   <span class="msg">{message}</span>
 
@@ -40,7 +48,7 @@
     {/each}
 
     {#if onDismiss}
-      <button class="dismiss" aria-label="Dismiss" onclick={onDismiss}>
+      <button class="dismiss" aria-label={t('common.dismiss')} onclick={onDismiss}>
         <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
           <path
             d="M3 3l6 6M9 3l-6 6"
@@ -74,9 +82,12 @@
   .msg {
     flex: 1;
     min-width: 0;
+    /* A long path or file name wraps instead of running over the buttons. */
+    overflow-wrap: anywhere;
   }
 
   .actions {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     gap: var(--sp-2);
@@ -101,15 +112,15 @@
   .act.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
   }
 
   .dismiss {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     border-radius: var(--radius-s);
     color: var(--fg-faint);
     transition:

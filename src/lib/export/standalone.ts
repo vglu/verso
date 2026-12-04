@@ -1,8 +1,17 @@
 import type { EditorState } from '@codemirror/state';
 import { EXPORT_CSS } from './exportCss';
-import { escapeHtml, renderDocumentHtml } from './renderHtml';
+import {
+  escapeHtml,
+  fenceSource,
+  fullTree,
+  isMarkdownState,
+  renderDocumentHtml
+} from './renderHtml';
+import { resetMermaid } from '../editor/livePreview/richWidgets';
+import { mermaidConfig } from '../editor/mermaidTheme';
 import { readImageDataUri } from '../ipc/commands';
-import { isRemoteUrl, joinPath, decodeUrlPath, stripUrlSuffix } from '../editor/pathUtil';
+import { isRemoteUrl } from '../editor/pathUtil';
+import { referencedFile } from '../editor/references';
 
 /**
  * A whole HTML page, carrying everything it needs.
@@ -47,6 +56,10 @@ export interface ExportOptions {
   dir: string;
   /** Width of the text column, matching the reader's own setting. */
   pageWidth?: number;
+  /** Colours for diagrams; the page's own by default. */
+  diagramPalette?: DiagramPalette;
+  /** Told what could not be put into the page. */
+  onIncomplete?: (missing: { images: number; diagrams: number }) => void;
 }
 
 /** Formulas as MathML: no stylesheet, no fonts, drawn by the browser itself. */
@@ -66,6 +79,24 @@ export async function mathRenderer(): Promise<(formula: string, display: boolean
   };
 }
 
+/** The reader's own colours, or ink-on-paper for printing. */
+export type DiagramPalette = 'theme' | 'paper';
+
+/** Mermaid fences in the order the renderer will meet them. */
+function diagramSources(state: EditorState): string[] {
+  const sources: string[] = [];
+  if (!isMarkdownState(state)) return sources;
+  fullTree(state).iterate({
+    enter: (node) => {
+      if (node.name !== 'FencedCode') return;
+      const info = node.node.getChild('CodeInfo');
+      const language = info ? state.doc.sliceString(info.from, info.to).trim() : '';
+      if (language.toLowerCase() === 'mermaid') sources.push(fenceSource(state, node.node));
+    }
+  });
+  return sources;
+}
+
 /**
  * Diagrams as SVG, drawn once here rather than by whoever opens the file.
  *
@@ -73,14 +104,19 @@ export async function mathRenderer(): Promise<(formula: string, display: boolean
  * the diagrams are drawn first, in document order, and handed to the walk as
  * a finished list.
  */
-export async function renderDiagrams(state: EditorState): Promise<string[]> {
-  const sources = [...state.doc.toString().matchAll(/```mermaid\n([\s\S]*?)```/g)].map(
-    (m) => m[1] ?? ''
-  );
+export async function renderDiagrams(
+  state: EditorState,
+  palette: DiagramPalette = 'theme'
+): Promise<string[]> {
+  const sources = diagramSources(state);
   if (sources.length === 0) return [];
 
   const mermaid = await import('mermaid');
-  mermaid.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
+  mermaid.default.initialize(
+    palette === 'theme'
+      ? mermaidConfig()
+      : { startOnLoad: false, securityLevel: 'strict', theme: 'neutral' }
+  );
 
   const out: string[] = [];
   for (let i = 0; i < sources.length; i++) {
@@ -91,28 +127,38 @@ export async function renderDiagrams(state: EditorState): Promise<string[]> {
       out.push(''); // falls back to the fence as code
     }
   }
+  // Mermaid is one shared instance: the editor must set it up again for itself.
+  resetMermaid();
   return out;
 }
 
 /** Local pictures become data URIs; remote ones are left as they are. */
-async function embedImages(state: EditorState, dir: string): Promise<Map<string, string>> {
+async function embedImages(
+  state: EditorState,
+  dir: string
+): Promise<{ embedded: Map<string, string>; missing: number }> {
+  // Asking the renderer which pictures there are, rather than reading the
+  // Markdown a second time with a pattern.
   const urls = new Set<string>();
-  for (const match of state.doc.toString().matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
-    const url = (match[1] ?? '').trim().split(/\s+/)[0] ?? '';
-    if (url && !isRemoteUrl(url) && !url.startsWith('data:')) urls.add(url);
-  }
+  renderDocumentHtml(state, {
+    image: (url) => {
+      if (!isRemoteUrl(url) && !url.startsWith('data:')) urls.add(url);
+      return url;
+    }
+  });
 
   const embedded = new Map<string, string>();
+  let missing = 0;
   for (const url of urls) {
     try {
-      const path = joinPath(dir, decodeUrlPath(stripUrlSuffix(url)));
-      embedded.set(url, await readImageDataUri(path));
+      embedded.set(url, await readImageDataUri(referencedFile(url, dir)));
     } catch {
       // A picture that cannot be read stays a link: better a broken image in
-      // the export than no export at all.
+      // the export than no export at all. But the reader is told.
+      missing += 1;
     }
   }
-  return embedded;
+  return { embedded, missing };
 }
 
 export async function buildStandaloneHtml(
@@ -121,15 +167,20 @@ export async function buildStandaloneHtml(
 ): Promise<string> {
   const [math, diagrams, images] = await Promise.all([
     mathRenderer(),
-    renderDiagrams(state),
+    renderDiagrams(state, options.diagramPalette),
     embedImages(state, options.dir)
   ]);
 
   const body = renderDocumentHtml(state, {
     math,
     diagram: (_source, index) => diagrams[index] || null,
-    image: (url) => images.get(url) ?? url
+    image: (url) => images.embedded.get(url) ?? url
   });
+
+  const failed = diagrams.filter((svg) => !svg).length;
+  if (images.missing > 0 || failed > 0) {
+    options.onIncomplete?.({ images: images.missing, diagrams: failed });
+  }
 
   const width = options.pageWidth ? `  --page-width: ${options.pageWidth}px;\n` : '';
 

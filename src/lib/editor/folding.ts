@@ -11,6 +11,8 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view
 import type { DecorationSet, PluginValue, ViewUpdate } from '@codemirror/view';
 import type { Range } from '@codemirror/state';
 import type { Tree } from '@lezer/common';
+import { t } from '../stores/i18n';
+import { headingLevel } from './markdownRead';
 
 /**
  * Folding a section away.
@@ -25,13 +27,11 @@ import type { Tree } from '@lezer/common';
  * there would swallow the rest of the file.
  */
 
-const HEADING = /^(?:ATXHeading|SetextHeading)([1-6])$/;
-
 function headingLevelAt(tree: Tree, pos: number): number | null {
   let node = tree.resolveInner(pos, 1);
   while (node) {
-    const match = HEADING.exec(node.name);
-    if (match) return Number(match[1]);
+    const level = headingLevel(node.name);
+    if (level !== null) return level;
     if (!node.parent) return null;
     node = node.parent;
   }
@@ -55,8 +55,8 @@ function sectionEnd(state: EditorState, tree: Tree, after: number, level: number
 
   do {
     if (cursor.from < after) continue;
-    const match = HEADING.exec(cursor.name);
-    if (match && Number(match[1]) <= level) return cursor.from;
+    const next = headingLevel(cursor.name);
+    if (next !== null && next <= level) return cursor.from;
   } while (cursor.nextSibling());
 
   return state.doc.length;
@@ -138,22 +138,26 @@ function isFolded(state: EditorState, from: number, to: number): boolean {
  * is hidden, so it stays.
  */
 class FoldChevron extends WidgetType {
+  /** Part of the identity, so a change of language replaces the label. */
+  readonly title: string;
+
   constructor(
     readonly line: number,
     readonly folded: boolean
   ) {
     super();
+    this.title = t(folded ? 'fold.unfoldSection' : 'fold.section');
   }
 
   eq(other: FoldChevron): boolean {
-    return other.line === this.line && other.folded === this.folded;
+    return other.line === this.line && other.folded === this.folded && other.title === this.title;
   }
 
   toDOM(view: EditorView): HTMLElement {
     const el = document.createElement('span');
     el.className = this.folded ? 'md-fold md-fold-closed' : 'md-fold';
     el.textContent = this.folded ? '▸' : '▾';
-    el.title = this.folded ? 'Unfold section' : 'Fold section';
+    el.title = this.title;
     el.setAttribute('aria-hidden', 'true');
 
     el.addEventListener('mousedown', (event) => {
@@ -238,13 +242,20 @@ export function markdownFolding(): Extension {
   return [
     codeFolding({
       placeholderText: '⋯',
-      placeholderDOM: (_view, onclick) => {
-        const el = document.createElement('span');
+      // A real button: reachable with Tab, pressed with Enter or Space.
+      placeholderDOM: (view, onclick) => {
+        const el = document.createElement('button');
+        el.type = 'button';
         el.className = 'md-fold-placeholder';
         el.textContent = '⋯';
-        el.title = 'Unfold';
-        el.setAttribute('role', 'button');
-        el.addEventListener('click', onclick);
+        el.title = t('fold.placeholder');
+        el.setAttribute('aria-label', t('fold.placeholder'));
+        el.addEventListener('click', (event) => {
+          onclick(event);
+          // The button goes with the fold; from the keyboard, that would
+          // leave the focus nowhere.
+          if (event.detail === 0) view.focus();
+        });
         return el;
       }
     }),

@@ -183,6 +183,8 @@ const base = EditorView.theme({
     transform: 'scale(var(--press-scale))'
   },
   '.cm-panel.cm-search button[name=close]': {
+    // CodeMirror pins its own close button to the corner, over its neighbours.
+    position: 'static',
     border: 'none',
     background: 'transparent',
     color: 'var(--fg-muted)',
@@ -191,18 +193,27 @@ const base = EditorView.theme({
     padding: '2px 6px'
   },
 
-  '.md-search': {
+  // Two classes, to outrank `.cm-panel.cm-search` above.
+  '.cm-panel.md-search': {
     display: 'flex',
     flexDirection: 'column',
+    alignItems: 'stretch',
+    flexWrap: 'nowrap',
     gap: '6px',
     padding: 'var(--sp-2) var(--sp-3)'
   },
+  '.md-search-row[hidden]': { display: 'none' },
   '.md-search-row': {
+    flexWrap: 'wrap',
     display: 'flex',
     alignItems: 'center',
     gap: '6px'
   },
-  '.md-search-field': {
+  // CodeMirror's own margins would add to the gaps.
+  '.cm-panel.md-search input, .cm-panel.md-search button, .cm-panel.md-search label': {
+    margin: 0
+  },
+  '.cm-panel.md-search input[type=text].md-search-field': {
     flex: '1 1 auto',
     minWidth: '120px'
   },
@@ -238,6 +249,28 @@ const base = EditorView.theme({
     lineHeight: 1.4
   },
 
+  // — Go to line: CodeMirror's own dialog, dressed in our tokens —
+  '.cm-dialog': {
+    padding: 'var(--sp-2) var(--sp-3)',
+    color: 'var(--fg-ui)',
+    fontFamily: 'var(--font-ui)'
+  },
+  '.cm-textfield': {
+    padding: '4px 8px',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius-s)',
+    backgroundColor: 'var(--bg-field)',
+    color: 'var(--fg-ui)'
+  },
+  '.cm-button': {
+    padding: '4px 10px',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius-s)',
+    backgroundImage: 'none',
+    backgroundColor: 'var(--bg)',
+    color: 'var(--fg-ui)'
+  },
+
   // — Folding a section away —
   //
   // No fold gutter: a gutter is a permanent column down the side of a document
@@ -245,8 +278,11 @@ const base = EditorView.theme({
   // its own heading, and is invisible until the pointer is on that line.
   '.md-fold': {
     position: 'absolute',
-    left: '-1.15em',
-    width: '1em',
+    // A target of at least 20px, whatever size the glyph in it is. The offset
+    // is in px for the same reason the width is.
+    left: '-22px',
+    width: '20px',
+    minHeight: '20px',
     textAlign: 'center',
     fontSize: '0.7em',
     lineHeight: 'inherit',
@@ -273,11 +309,19 @@ const base = EditorView.theme({
     display: 'inline-block',
     margin: '0 0.35em',
     padding: '0 0.4em',
+    minWidth: '24px',
+    border: '1px solid var(--border)',
     borderRadius: 'var(--radius-s)',
     background: 'var(--bg-hover)',
     color: 'var(--fg-muted)',
+    font: 'inherit',
     fontSize: '0.8em',
     cursor: 'pointer'
+  },
+  '.md-fold-placeholder:hover': {
+    background: 'var(--accent-soft)',
+    borderColor: 'var(--accent)',
+    color: 'var(--accent)'
   },
 
   // — Where the matches are, down the right-hand edge —

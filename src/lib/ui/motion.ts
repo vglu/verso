@@ -81,7 +81,8 @@ export function scrimIn(node: Element): TransitionConfig {
 }
 
 export function scrimOut(node: Element): TransitionConfig {
-  return fade(node, { duration: 100 });
+  // As long as the panel inside it, or the end of the panel's exit is unseen.
+  return fade(node, { duration: DURATION.exit });
 }
 
 /**

@@ -18,6 +18,7 @@ export interface ExportRequest {
   name: string;
   dir: string;
   pageWidth?: number;
+  onIncomplete?: (missing: { images: number; diagrams: number }) => void;
 }
 
 /** Save the document as a standalone HTML file. Returns the path, or null. */
@@ -28,7 +29,8 @@ export async function exportToHtml(request: ExportRequest): Promise<string | nul
   const html = await buildStandaloneHtml(request.state, {
     title: request.name,
     dir: request.dir,
-    pageWidth: request.pageWidth
+    pageWidth: request.pageWidth,
+    onIncomplete: request.onIncomplete
   });
 
   await writeExport(target, html);
@@ -46,7 +48,10 @@ export async function printDocument(request: ExportRequest): Promise<void> {
   const html = await buildStandaloneHtml(request.state, {
     title: request.name,
     dir: request.dir,
-    pageWidth: request.pageWidth
+    pageWidth: request.pageWidth,
+    // Paper has no dark theme, and the print stylesheet says so for the text.
+    diagramPalette: 'paper',
+    onIncomplete: request.onIncomplete
   });
 
   const frame = document.createElement('iframe');
